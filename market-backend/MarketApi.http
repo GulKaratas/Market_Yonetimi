@@ -1,0 +1,31 @@
+@baseUrl = http://localhost:5000
+
+### Ürün listesi
+GET {{baseUrl}}/api/products
+
+### Barkodla ürün ara
+GET {{baseUrl}}/api/products/barcode/5449000000996
+
+### Rakip fiyatları (barkod)
+GET {{baseUrl}}/api/market-prices?barcode=5449000000996
+
+### Kategoriler
+GET {{baseUrl}}/api/categories
+
+### Market ayarları
+GET {{baseUrl}}/api/store/settings
+
+### Yeni ürün
+POST {{baseUrl}}/api/products
+Content-Type: application/json
+
+{
+  "name": "Test Ürünü 500 g",
+  "barcode": "8691234567890",
+  "brand": "Test",
+  "category": "Diğer",
+  "unit": "Paket",
+  "purchasePrice": 10,
+  "salePrice": 15,
+  "stockQuantity": 5
+}

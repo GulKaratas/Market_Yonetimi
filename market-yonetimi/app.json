@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "Marketim",
+    "slug": "marketim",
+    "scheme": "marketim",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.glser.marketim"
+    },
+    "android": {
+      "package": "com.glser.marketim",
+      "adaptiveIcon": {
+        "backgroundColor": "#087F5B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-document-picker",
+      "expo-file-system",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Marketim, ürün barkodlarını okumak için kameranızı kullanır."
+        }
+      ],
+      "expo-image",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#F8FAF9"
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+# Bagimlilikler ve uretim ciktilari
+node_modules/
+.expo/
+dist/
+*.hbc
+*.orig
+coverage/
+*.log
+logs/
+
+# Ortam / gizli bilgiler (.env.example haric)
+.env
+.env.*
+!.env.example
+
+# .NET
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.trx
+
+# Expo / React Native
+.expo-shared/
+.web/
+.metro-health-check*
+*.tsbuildinfo
+debug.log
+
+# IDE / yerel araclar
+.idea/
+.claude/
+
+# Isletim sistemi
+.DS_Store
+Thumbs.db
+Desktop.ini
