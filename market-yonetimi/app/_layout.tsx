@@ -55,7 +55,7 @@ export default function RootLayout() {
             <Stack.Screen name="product/edit" options={{ headerShown: false }} />
             <Stack.Screen name="settings" options={{ headerShown: false }} />
             <Stack.Screen name="import-prices" options={{ headerShown: false }} />
-            <Stack.Screen name="login" options={{ headerShown: false }} />
+            <Stack.Screen name="quick-sale" options={{ headerShown: false }} />
           </Stack>
         </ToastProvider>
       </StoreProvider>

@@ -6,6 +6,7 @@ import {
   Boxes,
   Heart,
   Pencil,
+  RefreshCw,
   ShoppingCart,
   Store,
   Tag,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -31,10 +33,10 @@ import { PriceChart } from '../../src/components/PriceChart';
 import { ProductImage } from '../../src/components/ProductImage';
 import { BackButton, SectionHeader } from '../../src/components/primitives';
 import { useToast } from '../../src/components/Toast';
-import { marketPriceService } from '../../src/services/marketPriceService';
+import { COMPETITOR_MARKETS, PRIORITY_MARKET_IDS, resolveMarketId } from '../../src/data/markets';
+import { buildComparison, marketPriceService } from '../../src/services/marketPriceService';
 import { productService } from '../../src/services/productService';
 import type { PriceComparison, PriceHistoryEntry } from '../../src/types';
-import { ApiError } from '../../src/types/api';
 import { useStore } from '../../src/store/StoreContext';
 import { colors, radius, shadowCard, spacing } from '../../src/theme/theme';
 import { formatDate, formatDateTime, relativeTimeTr } from '../../src/utils/date';
@@ -79,6 +81,7 @@ export default function ProductDetailScreen() {
   }, [history, product, remoteHistory]);
 
   const [comparison, setComparison] = useState<PriceComparison | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
 
   useEffect(() => {
     if (!product) return;
@@ -141,6 +144,32 @@ export default function ProductDetailScreen() {
     }
   };
 
+  const handleLiveFetch = async () => {
+    if (liveBusy) return;
+    setLiveBusy(true);
+    try {
+      const result = await marketPriceService.fetchLiveMarketPrices(product);
+      setComparison(buildComparison(product, marketName, result.prices));
+      if (result.fromApi) {
+        toast(
+          result.matchedTitle
+            ? `Canlı fiyatlar güncellendi: ${result.matchedTitle}`
+            : 'Canlı fiyatlar güncellendi (marketfiyati.org.tr)',
+          'success',
+        );
+      } else if (result.error === 'no-match') {
+        toast('Canlı eşleşme bulunamadı; kayıtlı fiyatlar gösteriliyor.', 'warning');
+      } else {
+        toast('Canlı fiyatlara ulaşılamadı; kayıtlı fiyatlar gösteriliyor.', 'warning');
+      }
+    } catch (error) {
+      console.warn('Canlı fiyatlar çekilemedi:', error);
+      toast('Fiyatlar güncellenemedi. Tekrar dene.', 'error');
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
   const handleDelete = async () => {
     try {
       await deleteProduct(product.id);
@@ -150,12 +179,7 @@ export default function ProductDetailScreen() {
     } catch (error) {
       console.warn('Ürün silinemedi:', error);
       setConfirmOpen(false);
-      if (error instanceof ApiError && error.status === 401) {
-        toast('İşlem için giriş gerekli', 'warning');
-        router.push('/login');
-      } else {
-        toast('Silinemedi. Tekrar dene.', 'error');
-      }
+      toast('Silinemedi. Tekrar dene.', 'error');
     }
   };
 
@@ -307,6 +331,118 @@ export default function ProductDetailScreen() {
               )}
             </Pressable>
           ) : null}
+
+          <View style={styles.sectionBlock}>
+            <View style={styles.chartHeaderRow}>
+              <Text style={styles.chartTitle}>Market Karşılaştırması</Text>
+              <Text style={styles.chartSub}>BİM • A101 • Tarım Kredi • Migros</Text>
+            </View>
+            <View style={[styles.marketCard, shadowCard]}>
+              <View style={styles.marketOurRow}>
+                <Text style={styles.marketOurLabel}>Bizim fiyatımız ({marketName})</Text>
+                <Text style={styles.marketOurPrice}>{formatTL(product.salePrice)}</Text>
+              </View>
+              {COMPETITOR_MARKETS.filter((m) => PRIORITY_MARKET_IDS.includes(m.id)).map(
+                (market) => {
+                  const row = comparison?.rows.find(
+                    (r) =>
+                      !r.isOurs &&
+                      resolveMarketId({ marketId: r.marketId, marketName: r.marketName }) ===
+                        market.id,
+                  );
+                  const diff = row ? row.price - product.salePrice : 0;
+                  const cheaper = !!row && diff < 0;
+                  const pricier = !!row && diff > 0;
+                  return (
+                    <View key={market.id} style={styles.marketRow}>
+                      <MarketAvatar marketName={market.name} size={36} />
+                      <View style={styles.flex1}>
+                        <Text style={styles.marketName}>{market.name}</Text>
+                        <Text style={styles.marketSource}>
+                          {row
+                            ? row.source === 'api'
+                              ? 'Canlı (marketfiyati.org.tr)'
+                              : 'Elle girildi'
+                            : 'Fiyat yok'}
+                        </Text>
+                      </View>
+                      {row ? (
+                        <View style={styles.marketRight}>
+                          <Text
+                            style={[
+                              styles.marketPrice,
+                              cheaper && styles.marketPriceCheaper,
+                              pricier && styles.marketPricePricier,
+                            ]}
+                          >
+                            {formatTL(row.price)}
+                          </Text>
+                          {diff === 0 ? (
+                            <Text style={styles.marketDiffFlat}>Aynı fiyat</Text>
+                          ) : (
+                            <View
+                              style={[
+                                styles.marketDiffPill,
+                                {
+                                  backgroundColor: cheaper
+                                    ? colors.successSoft
+                                    : colors.dangerSoft,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.marketDiffPillText,
+                                  { color: cheaper ? colors.success : colors.danger },
+                                ]}
+                              >
+                                {`%${(Math.abs(diff) / (product.salePrice > 0 ? product.salePrice : 1) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} ${cheaper ? 'ucuz' : 'pahalı'}`}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      ) : (
+                        <Text style={styles.marketNoPrice}>—</Text>
+                      )}
+                    </View>
+                  );
+                },
+              )}
+              <Pressable
+                onPress={() => void handleLiveFetch()}
+                disabled={liveBusy}
+                style={({ pressed }) => [
+                  styles.liveButton,
+                  { opacity: liveBusy ? 0.65 : pressed ? 0.9 : 1 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Canlı fiyatları güncelle"
+                accessibilityState={{ disabled: liveBusy, busy: liveBusy }}
+              >
+                {liveBusy ? (
+                  <ActivityIndicator size="small" color={colors.white} />
+                ) : (
+                  <RefreshCw size={17} color={colors.white} strokeWidth={2.3} />
+                )}
+                <Text style={styles.liveButtonText}>
+                  {liveBusy ? 'Canlı fiyatlar çekiliyor…' : 'Fiyatları Güncelle (API)'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: '/(tabs)/compare',
+                    params: { productId: product.id },
+                  })
+                }
+                style={({ pressed }) => [styles.compareLink, { opacity: pressed ? 0.75 : 1 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Karşılaştırma ekranını aç"
+              >
+                <Text style={styles.compareLinkText}>Karşılaştırmada aç ve elle düzenle</Text>
+              </Pressable>
+            </View>
+          </View>
 
           <View style={styles.financeGrid}>
             <View style={styles.financeRow}>
@@ -677,4 +813,56 @@ const styles = StyleSheet.create({
   deleteButtonText: { color: colors.danger, fontSize: 15.5, fontWeight: '800' },
   metaHint: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.lg },
   metaHintText: { fontSize: 12.5, color: colors.muted },
+  marketCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  marketOurRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.sm,
+  },
+  marketOurLabel: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
+  marketOurPrice: { fontSize: 17, fontWeight: '800', color: colors.primaryDark },
+  marketRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingVertical: spacing.md,
+  },
+  marketName: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  marketSource: { fontSize: 12, color: colors.mutedDark, marginTop: 2 },
+  marketRight: { alignItems: 'flex-end' },
+  marketPrice: { fontSize: 16.5, fontWeight: '800', color: colors.ink },
+  marketPriceCheaper: { color: colors.success },
+  marketPricePricier: { color: colors.danger },
+  marketNoPrice: { fontSize: 16, fontWeight: '700', color: colors.muted },
+  marketDiffFlat: { fontSize: 11.5, color: colors.muted, fontWeight: '600', marginTop: 2 },
+  marketDiffPill: {
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: 4,
+  },
+  marketDiffPillText: { fontSize: 11, fontWeight: '800' },
+  liveButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: 13,
+    marginTop: spacing.md,
+  },
+  liveButtonText: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  compareLink: { alignItems: 'center', paddingVertical: spacing.md },
+  compareLinkText: { fontSize: 13.5, fontWeight: '700', color: colors.primary },
 });

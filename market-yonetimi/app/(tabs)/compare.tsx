@@ -2,19 +2,24 @@ import { router, useLocalSearchParams } from 'expo-router';
 import {
   Check,
   Info,
+  Pencil,
+  Plus,
   RefreshCw,
   Share2,
   Store,
+  Trash2,
   Trophy,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Keyboard,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,14 +30,17 @@ import { CircleIconButton } from '../../src/components/primitives';
 import { SearchBar } from '../../src/components/SearchBar';
 import { SkeletonBlock, usePulse } from '../../src/components/Skeleton';
 import { useToast } from '../../src/components/Toast';
-import { fetchComparison } from '../../src/services/marketPriceService';
-import { isMockMode } from '../../src/config/environment';
+import { COMPETITOR_MARKETS } from '../../src/data/markets';
+import {
+  fetchComparison,
+  marketPriceService,
+} from '../../src/services/marketPriceService';
 import type { ComparisonRow, PriceComparison } from '../../src/types';
 import { filterProducts } from '../../src/services/productService';
 import { useStore } from '../../src/store/StoreContext';
 import { TAB_BAR_HEIGHT, colors, radius, shadowCard, spacing } from '../../src/theme/theme';
 import { formatDateTime, relativeTimeTr } from '../../src/utils/date';
-import { formatTL } from '../../src/utils/money';
+import { formatTL, parsePriceInput, round2, toInputString } from '../../src/utils/money';
 
 export default function CompareScreen() {
   const insets = useSafeAreaInsets();
@@ -46,10 +54,25 @@ export default function CompareScreen() {
   const [comparison, setComparison] = useState<PriceComparison | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [presetMarket, setPresetMarket] = useState<string>(COMPETITOR_MARKETS[0].name);
+  const [customMarket, setCustomMarket] = useState('');
+  const [priceInput, setPriceInput] = useState('');
+  const [savingPrice, setSavingPrice] = useState(false);
+  const [liveBusy, setLiveBusy] = useState(false);
 
   useEffect(() => {
     if (params.productId) setSelectedId(params.productId);
   }, [params.productId]);
+
+  useEffect(() => {
+    setEditingId(null);
+    setCustomMarket('');
+    setPriceInput('');
+    setPresetMarket(COMPETITOR_MARKETS[0].name);
+    setFormOpen(false);
+  }, [selectedId]);
 
   useEffect(() => {
     if (!selectedId && products.length > 0) {
@@ -132,7 +155,101 @@ export default function CompareScreen() {
 
   const handleRefresh = () => {
     setRefreshTick((t) => t + 1);
-    toast(isMockMode ? 'Fiyatlar yenilendi (demo verisi)' : 'Fiyatlar yenilendi', 'info');
+    toast('Fiyatlar yenilendi', 'info');
+  };
+
+  const handleLiveFetch = async () => {
+    if (!selected || liveBusy) return;
+    setLiveBusy(true);
+    try {
+      const result = await marketPriceService.fetchLiveMarketPrices(selected);
+      setRefreshTick((t) => t + 1);
+      if (result.fromApi) {
+        toast(
+          result.matchedTitle
+            ? `Canlı fiyatlar güncellendi: ${result.matchedTitle}`
+            : 'Canlı fiyatlar güncellendi (marketfiyati.org.tr)',
+          'success',
+        );
+      } else if (result.error === 'no-match') {
+        toast('Canlı eşleşme bulunamadı; kayıtlı fiyatlar gösteriliyor.', 'warning');
+      } else {
+        toast('Canlı fiyatlara ulaşılamadı; kayıtlı fiyatlar gösteriliyor.', 'warning');
+      }
+    } catch (error) {
+      console.warn('Canlı fiyatlar çekilemedi:', error);
+      toast('Fiyatlar güncellenemedi. Tekrar dene.', 'error');
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
+  const effectiveMarketName = customMarket.trim() || presetMarket;
+
+  const handleSaveCompetitorPrice = async () => {
+    if (!selected || savingPrice) return;
+    const marketName = effectiveMarketName.trim();
+    const price = parsePriceInput(priceInput);
+    if (!marketName) {
+      toast('Market adı gir.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      toast('Geçerli bir fiyat gir.', 'warning');
+      return;
+    }
+    setSavingPrice(true);
+    try {
+      await marketPriceService.addCompetitorPrice({
+        id: editingId ?? undefined,
+        product: selected,
+        marketName,
+        price: round2(price),
+      });
+      setRefreshTick((t) => t + 1);
+      setEditingId(null);
+      setCustomMarket('');
+      setPriceInput('');
+      setFormOpen(false);
+      toast('Rakip fiyatı kaydedildi');
+    } catch (error) {
+      console.warn('Rakip fiyatı kaydedilemedi:', error);
+      toast(
+        error instanceof Error ? error.message : 'Kaydedilemedi. Tekrar dene.',
+        'error',
+      );
+    } finally {
+      setSavingPrice(false);
+    }
+  };
+
+  const handleEditCompetitor = (row: ComparisonRow) => {
+    setEditingId(row.id);
+    const isPreset = COMPETITOR_MARKETS.some((m) => m.name === row.marketName);
+    if (isPreset) {
+      setPresetMarket(row.marketName);
+      setCustomMarket('');
+    } else {
+      setCustomMarket(row.marketName);
+    }
+    setPriceInput(toInputString(row.price));
+    setFormOpen(true);
+  };
+
+  const handleDeleteCompetitor = async (row: ComparisonRow) => {
+    try {
+      await marketPriceService.deleteCompetitorPrice(row.id);
+      setRefreshTick((t) => t + 1);
+      if (editingId === row.id) {
+        setEditingId(null);
+        setPriceInput('');
+        setFormOpen(false);
+      }
+      toast('Rakip fiyatı silindi', 'info');
+    } catch (error) {
+      console.warn('Rakip fiyatı silinemedi:', error);
+      toast('Silinemedi. Tekrar dene.', 'error');
+    }
   };
 
   const diffPercent =
@@ -212,11 +329,11 @@ export default function CompareScreen() {
         ) : null}
 
         <View style={styles.demoBanner}>
-          <Info size={16} color={colors.warning} strokeWidth={2.2} />
+          <Info size={16} color={colors.primaryDark} strokeWidth={2.2} />
           <Text style={styles.demoBannerText}>
-            {isMockMode
-              ? 'Demo verileri gösteriliyor — gerçek market API bağlantısı yakında eklenecek. Fiyatlar örnek amaçlıdır.'
-              : 'Fiyatlar ASP.NET Core API üzerinden geliyor.'}
+            BİM, A101, Tarım Kredi ve Migros fiyatları marketfiyati.org.tr'den
+            canlı çekilebilir; istersen elle fiyat ekleyip düzenleyebilirsin.
+            Çekilen fiyatlar bu cihazda saklanır.
           </Text>
         </View>
 
@@ -254,6 +371,134 @@ export default function CompareScreen() {
                 <Text style={styles.ourPriceValue}>{formatTL(selected.salePrice)}</Text>
               </View>
             </View>
+
+            <Pressable
+              onPress={() => void handleLiveFetch()}
+              disabled={liveBusy}
+              style={({ pressed }) => [
+                styles.liveButton,
+                { opacity: liveBusy ? 0.65 : pressed ? 0.92 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Canlı fiyatları marketfiyati.org.tr üzerinden çek"
+              accessibilityState={{ disabled: liveBusy, busy: liveBusy }}
+            >
+              {liveBusy ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <RefreshCw size={18} color={colors.white} strokeWidth={2.4} />
+              )}
+              <Text style={styles.addPriceButtonText}>
+                {liveBusy
+                  ? 'Canlı fiyatlar çekiliyor…'
+                  : 'Canlı Fiyatları Çek (marketfiyati.org.tr)'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setFormOpen((v) => !v)}
+              style={({ pressed }) => [styles.addPriceButton, { opacity: pressed ? 0.92 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Rakip fiyatı ekle"
+            >
+              <Plus size={18} color={colors.white} strokeWidth={2.4} />
+              <Text style={styles.addPriceButtonText}>
+                {formOpen ? 'Formu Kapat' : editingId ? 'Rakip Fiyatını Düzenle' : 'Rakip Fiyatı Ekle'}
+              </Text>
+            </Pressable>
+
+            {formOpen ? (
+              <View style={[styles.priceFormCard, shadowCard]}>
+                <Text style={styles.priceFormTitle}>
+                  {editingId ? 'Rakip fiyatını düzenle' : 'Rakip fiyatı ekle'}
+                </Text>
+                <Text style={styles.priceFormLabel}>Market</Text>
+                <View style={styles.marketChipsWrap}>
+                  {COMPETITOR_MARKETS.map((market) => {
+                    const active = !customMarket.trim() && presetMarket === market.name;
+                    return (
+                      <Pressable
+                        key={market.id}
+                        onPress={() => {
+                          setPresetMarket(market.name);
+                          setCustomMarket('');
+                        }}
+                        style={[
+                          styles.marketChip,
+                          active && styles.marketChipActive,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={market.name}
+                      >
+                        <Text
+                          style={[
+                            styles.marketChipText,
+                            { color: active ? colors.white : colors.inkSoft },
+                          ]}
+                        >
+                          {market.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  value={customMarket}
+                  onChangeText={setCustomMarket}
+                  placeholder="Özel market adı (isteğe bağlı)"
+                  placeholderTextColor={colors.muted}
+                  style={styles.priceInput}
+                  accessibilityLabel="Özel market adı"
+                />
+                <Text style={[styles.priceFormLabel, styles.priceFormLabelGap]}>Fiyat (₺)</Text>
+                <TextInput
+                  value={priceInput}
+                  onChangeText={setPriceInput}
+                  placeholder="0,00"
+                  placeholderTextColor={colors.muted}
+                  style={styles.priceInput}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  onSubmitEditing={() => void handleSaveCompetitorPrice()}
+                  accessibilityLabel="Rakip fiyatı"
+                />
+                <View style={styles.formButtonsRow}>
+                  <Pressable
+                    onPress={() => void handleSaveCompetitorPrice()}
+                    disabled={savingPrice}
+                    style={({ pressed }) => [
+                      styles.savePriceButton,
+                      { opacity: savingPrice ? 0.65 : pressed ? 0.92 : 1 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Rakip fiyatını kaydet"
+                  >
+                    <Text style={styles.savePriceButtonText}>
+                      {savingPrice ? 'Kaydediliyor…' : editingId ? 'Değişikliği Kaydet' : 'Kaydet'}
+                    </Text>
+                  </Pressable>
+                  {editingId ? (
+                    <Pressable
+                      onPress={() => {
+                        setEditingId(null);
+                        setCustomMarket('');
+                        setPriceInput('');
+                        setFormOpen(false);
+                      }}
+                      style={({ pressed }) => [
+                        styles.cancelPriceButton,
+                        { opacity: pressed ? 0.9 : 1 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Düzenlemeden vazgeç"
+                    >
+                      <Text style={styles.cancelPriceButtonText}>Vazgeç</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
 
             {loading ? (
               <View>
@@ -296,20 +541,45 @@ export default function CompareScreen() {
                   <Text style={styles.ourHeroPrice}>{formatTL(comparison.ourPrice)}</Text>
                 </View>
 
-                <View style={[styles.listCard, shadowCard]}>
-                  {comparison.rows.map((row, index) => (
-                    <ComparisonRowView
-                      key={row.id}
-                      row={row}
-                      isFirst={index === 0}
-                      ourPrice={comparison.ourPrice}
-                    />
-                  ))}
-                </View>
+                {comparison.rows.some((row) => !row.isOurs) ? (
+                  <View style={[styles.listCard, shadowCard]}>
+                    {comparison.rows.map((row, index) => (
+                      <ComparisonRowView
+                        key={row.id}
+                        row={row}
+                        isFirst={index === 0}
+                        ourPrice={comparison.ourPrice}
+                        onEdit={handleEditCompetitor}
+                        onDelete={(r) => void handleDeleteCompetitor(r)}
+                      />
+                    ))}
+                  </View>
+                ) : (
+                  <View style={[styles.emptyCompareCard, shadowCard]}>
+                    <Store size={28} color={colors.primary} strokeWidth={1.9} />
+                    <Text style={styles.emptyCompareTitle}>Rakip fiyatı yok</Text>
+                    <Text style={styles.emptyCompareDesc}>
+                      Bu ürün için henüz rakip fiyatı yok. Önce canlı fiyatları
+                      çekmeyi dene ya da BİM, A101, Tarım Kredi, Migros
+                      fiyatını elle ekleyince burada görünür.
+                    </Text>
+                    <Pressable
+                      onPress={() => setFormOpen(true)}
+                      style={({ pressed }) => [
+                        styles.emptyAddButton,
+                        { opacity: pressed ? 0.92 : 1 },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Rakip fiyatı ekle"
+                    >
+                      <Plus size={17} color={colors.white} strokeWidth={2.4} />
+                      <Text style={styles.emptyAddButtonText}>Rakip Fiyatı Ekle</Text>
+                    </Pressable>
+                  </View>
+                )}
 
                 <Text style={styles.footerNote}>
-                  Son güncelleme: {lastUpdatedText} •{' '}
-                  {isMockMode ? 'Fiyatlar demo verisidir.' : 'Canlı API verisi.'}
+                  Son güncelleme: {lastUpdatedText} • Canlı (API) ve elle girilen rakip fiyatları gösteriliyor.
                 </Text>
               </>
             )}
@@ -324,10 +594,14 @@ function ComparisonRowView({
   row,
   isFirst,
   ourPrice,
+  onEdit,
+  onDelete,
 }: {
   row: ComparisonRow;
   isFirst: boolean;
   ourPrice: number;
+  onEdit?: (row: ComparisonRow) => void;
+  onDelete?: (row: ComparisonRow) => void;
 }) {
   const isCheapest = isFirst;
   const diff = row.price - ourPrice;
@@ -365,6 +639,8 @@ function ComparisonRowView({
         </View>
         <Text style={styles.compUpdated}>
           {relativeTimeTr(row.lastUpdated)} güncellendi
+          {!row.isOurs && row.source === 'api' ? ' • canlı (API)' : ''}
+          {!row.isOurs && row.source !== 'api' ? ' • elle girildi' : ''}
         </Text>
       </View>
       <View style={styles.compRight}>
@@ -393,6 +669,30 @@ function ComparisonRowView({
         ) : (
           <Text style={styles.compDiffExpensive}>Aynı fiyat</Text>
         )}
+        {!row.isOurs && onEdit && onDelete ? (
+          <View style={styles.rowActions}>
+            <Pressable
+              onPress={() => onEdit(row)}
+              style={({ pressed }) => [styles.rowActionButton, { opacity: pressed ? 0.85 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`${row.marketName} fiyatını düzenle`}
+            >
+              <Pencil size={15} color={colors.primaryDark} strokeWidth={2.2} />
+            </Pressable>
+            <Pressable
+              onPress={() => onDelete(row)}
+              style={({ pressed }) => [
+                styles.rowActionButton,
+                styles.rowActionDelete,
+                { opacity: pressed ? 0.85 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${row.marketName} fiyatını sil`}
+            >
+              <Trash2 size={15} color={colors.danger} strokeWidth={2.1} />
+            </Pressable>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -549,4 +849,113 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     lineHeight: 17,
   },
+  addPriceButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: 14,
+    marginBottom: spacing.lg,
+  },
+  addPriceButtonText: { color: colors.white, fontSize: 15.5, fontWeight: '800' },
+  liveButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.primaryDark,
+    borderRadius: radius.md,
+    paddingVertical: 14,
+    marginBottom: spacing.md,
+  },
+  priceFormCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+  },
+  priceFormTitle: { fontSize: 16, fontWeight: '800', color: colors.ink, marginBottom: spacing.md },
+  priceFormLabel: { fontSize: 13.5, fontWeight: '700', color: colors.inkSoft, marginBottom: spacing.sm },
+  priceFormLabelGap: { marginTop: spacing.md },
+  marketChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  marketChip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  marketChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  marketChipText: { fontSize: 13.5, fontWeight: '700' },
+  priceInput: {
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    height: 50,
+    paddingHorizontal: spacing.md,
+    fontSize: 15.5,
+    color: colors.ink,
+  },
+  formButtonsRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg },
+  savePriceButton: {
+    flex: 1,
+    backgroundColor: colors.primary,
+    borderRadius: radius.pill,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savePriceButtonText: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  cancelPriceButton: {
+    backgroundColor: colors.dangerSoft,
+    borderRadius: radius.pill,
+    height: 48,
+    paddingHorizontal: spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelPriceButtonText: { color: colors.danger, fontSize: 15, fontWeight: '800' },
+  emptyCompareCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+    alignItems: 'center',
+  },
+  emptyCompareTitle: { fontSize: 16, fontWeight: '800', color: colors.ink, marginTop: spacing.md },
+  emptyCompareDesc: {
+    fontSize: 13.5,
+    color: colors.mutedDark,
+    marginTop: 4,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  emptyAddButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.primary,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 12,
+    marginTop: spacing.lg,
+  },
+  emptyAddButtonText: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  rowActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  rowActionButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowActionDelete: { backgroundColor: colors.dangerSoft },
 });

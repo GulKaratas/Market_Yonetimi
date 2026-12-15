@@ -20,6 +20,7 @@ import {
 } from '../services/priceImportService';
 import { loadFavoriteIds, saveFavoriteIds } from '../services/favoritesService';
 import {
+  maybeAutoBackup,
   restoreValidatedBackup,
   type BackupRestoreResult,
   type ValidatedBackup,
@@ -95,6 +96,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           setState(initial);
           setHydrated(true);
+          // Günde bir kez otomatik yerel yedek (throttle backupService içinde).
+          void maybeAutoBackup().catch(() => undefined);
         }
       } catch (error) {
         console.warn('Baslangic verisi yuklenemedi:', error);

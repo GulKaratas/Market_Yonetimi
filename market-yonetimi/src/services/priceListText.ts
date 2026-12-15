@@ -1,8 +1,8 @@
-import { round2 } from '../utils/money';
+import { round2, suggestedSalePrice } from '../utils/money';
 import { foldText, normalizeBarcode } from '../utils/text';
 
 /**
- * Fiyat listesi dosyalarından (CSV/TXT/PDF/DOCX) çıkarılan satırlar.
+ * Fiyat listesi dosyalarından (CSV/TXT/PDF/DOCX/Excel) çıkarılan satırlar.
  * `barcode` yalnızca rakamlardan oluşur; eşleşme önce barkodla,
  * bulunamazsa ürün adıyla yapılır (bkz. priceImportService).
  */
@@ -12,12 +12,13 @@ export interface ImportedPriceRow {
   name: string;
   barcode: string;
   brand?: string;
+  category?: string;
   purchasePrice?: number;
   salePrice?: number;
   raw: string;
 }
 
-export type PriceListKind = 'csv' | 'txt' | 'pdf' | 'docx';
+export type PriceListKind = 'csv' | 'txt' | 'pdf' | 'docx' | 'xlsx' | 'xls';
 
 export interface PriceListParseResult {
   kind: PriceListKind;
@@ -186,18 +187,43 @@ export function splitDelimitedText(text: string, delimiter: string): string[][] 
 /* Tablo satırları (CSV/DOCX tablosu) -> içe aktarma satırları         */
 /* ------------------------------------------------------------------ */
 
-type TableField = 'name' | 'barcode' | 'brand' | 'purchasePrice' | 'salePrice';
+type TableField =
+  | 'name'
+  | 'barcode'
+  | 'brand'
+  | 'category'
+  | 'purchasePrice'
+  | 'salePrice';
+
+/** Açık barkod başlığı mı? ("Ürün Barkodu", "Barkod No", "EAN"…) */
+function isExplicitBarcodeHeader(cell: string): boolean {
+  const key = foldText(cell).replace(/[^a-z0-9]/g, '');
+  return (
+    key.includes('barkod') ||
+    key.includes('barcode') ||
+    key === 'ean' ||
+    key === 'gtin'
+  );
+}
 
 function headerField(cell: string): TableField | null {
   const key = foldText(cell).replace(/[^a-z0-9]/g, '');
   if (!key) return null;
-  if (key.includes('barkod') || key.includes('barcode') || key === 'ean' || key === 'gtin') {
-    return 'barcode';
+  if (isExplicitBarcodeHeader(cell)) return 'barcode';
+  // Satış önce: "KDV Dahil Satış Fiyatı" alış sanılmamalı.
+  if (key.includes('satis') || key.includes('perakende') || key.includes('azami')) {
+    return 'salePrice';
   }
   if (key.includes('alis') || key.includes('maliyet')) return 'purchasePrice';
-  if (key.includes('satis') || key.includes('fiyat')) return 'salePrice';
-  if (key.endsWith('kodu') || key === 'kod') return 'barcode';
+  // Toptancı bültenlerinde alış fiyatı çoğu kez yalnızca "KDV Dahil (Adet)"
+  // başlığıyla verilir (SEHER GIDA biçimi).
+  if (key.includes('kdv')) return 'purchasePrice';
+  if (key.includes('fiyat')) return 'salePrice';
+  if (key.includes('kategori')) return 'category';
   if (key.includes('marka') || key === 'brand' || key === 'uretici') return 'brand';
+  // Düz "Kod" / "Ürün Kodu" zayıf bir barkod işaretidir; açık barkod sütunu
+  // varsa rowsFromTable bunu eler (bkz. explicit barkod üstünlüğü).
+  if (key.endsWith('kodu') || key === 'kod' || key === 'stokkodu') return 'barcode';
   if (
     key.includes('urun') || key.includes('malzeme') || key === 'kalem' ||
     key === 'aciklama' || key === 'isim' || key === 'name' || key === 'product' ||
@@ -205,7 +231,6 @@ function headerField(cell: string): TableField | null {
   ) {
     return 'name';
   }
-  if (key === 'stokkodu' || key === 'kod') return 'barcode';
   return null;
 }
 
@@ -214,37 +239,91 @@ interface TableRowsResult {
   skipped: number;
 }
 
-export function rowsFromTable(grid: string[][]): TableRowsResult {
+export interface RowsFromTableOptions {
+  /**
+   * Satış sütunu var ama hücre boş/`- TL` ise satış fiyatı alışın
+   * %20 fazlası olarak türetilir (toptancı bültenleri / Excel).
+   */
+  deriveSaleWhenMissing?: boolean;
+  /**
+   * Kategori sütunundaki boş hücreler bir önceki dolu kategoriden
+   * doldurulur (birleşik dikey kategori hücreleri).
+   */
+  fillCategoryDown?: boolean;
+}
+
+/** Çok satırlı başlıklı tablolarda başlık satırını bulur (ilk ~12 satır). */
+function findHeaderRow(cleaned: string[][]): number {
+  const limit = Math.min(cleaned.length, 12);
+  for (let i = 0; i < limit; i += 1) {
+    const fields = cleaned[i].map(headerField);
+    const recognized = fields.filter(Boolean).length;
+    const hasAnchor = fields.some(
+      (f) => f === 'name' || f === 'barcode' || f === 'purchasePrice' || f === 'salePrice',
+    );
+    const hasPrice = fields.some((f) => f === 'purchasePrice' || f === 'salePrice');
+    if (recognized >= 2 && hasAnchor && (hasPrice || fields.includes('name'))) {
+      return i;
+    }
+    if (
+      recognized >= 1 &&
+      i === 0 &&
+      (fields[0] === 'salePrice' || fields[0] === 'purchasePrice')
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function rowsFromTable(
+  grid: string[][],
+  options: RowsFromTableOptions = {},
+): TableRowsResult {
   const cleaned = grid.map((row) => row.map((cell) => cell.trim()));
   const firstDataRow = cleaned.findIndex((row) => row.some((cell) => cell.length > 0));
   if (firstDataRow < 0) return { rows: [], skipped: 0 };
-  const body = cleaned.slice(firstDataRow);
 
-  // Başlık satırı: en az iki hücre tanınan bir alana eşleniyorsa ilk satırı başlık say.
+  // Başlık satırı: çok satırlı unvan/tarih başlıklarının altındaki satır
+  // da olabilir; ilk 12 satırda tanınan başlığı ara.
   let columnFor: (TableField | null)[] | null = null;
-  let dataStart = 0;
-  const header = body[0].map(headerField);
-  const recognized = header.filter(Boolean).length;
-  if (recognized >= 2 || (recognized === 1 && header.some((f) => f === 'salePrice' || f === 'purchasePrice'))) {
+  let dataStart = firstDataRow;
+  const headerRowIndex = findHeaderRow(cleaned);
+  if (headerRowIndex >= 0) {
+    const headerCells = cleaned[headerRowIndex];
+    const fields = headerCells.map(headerField);
+    // Açık "Barkod" başlığı varsa düz "Kod" sütunu barkod sayılmaz
+    // (SEHER GIDA’daki iç ürün kodu gibi).
+    const explicitBarcodeIndex = headerCells.findIndex(isExplicitBarcodeHeader);
     const used = new Set<TableField>();
-    columnFor = header.map((field) => {
+    columnFor = fields.map((field, index) => {
       if (!field || used.has(field)) return null;
+      if (
+        field === 'barcode' &&
+        explicitBarcodeIndex >= 0 &&
+        index !== explicitBarcodeIndex
+      ) {
+        return null;
+      }
       used.add(field);
       return field;
     });
-    dataStart = 1;
+    dataStart = headerRowIndex + 1;
   }
 
   if (!columnFor) {
-    columnFor = detectColumnsHeuristically(body);
+    columnFor = detectColumnsHeuristically(cleaned.slice(firstDataRow));
+    dataStart = firstDataRow;
   }
 
   const indexOf = (field: TableField) => columnFor?.indexOf(field) ?? -1;
+  const hasSaleColumn = indexOf('salePrice') >= 0;
   const rows: ImportedPriceRow[] = [];
   let skipped = 0;
+  let lastCategory = '';
 
-  for (let r = dataStart; r < body.length; r += 1) {
-    const cells = body[r];
+  for (let r = dataStart; r < cleaned.length; r += 1) {
+    const cells = cleaned[r];
     if (!cells.some((cell) => cell.length > 0)) continue;
     const cellAt = (field: TableField) => {
       const index = indexOf(field);
@@ -253,17 +332,33 @@ export function rowsFromTable(grid: string[][]): TableRowsResult {
     const barcode = cleanBarcodeCell(cellAt('barcode'));
     const name = cellAt('name').replace(/\s+/g, ' ').trim();
     const purchasePrice = parsePriceValue(cellAt('purchasePrice'));
-    const salePrice = parsePriceValue(cellAt('salePrice'));
+    let salePrice = parsePriceValue(cellAt('salePrice'));
+
+    const categoryCell = cellAt('category').replace(/\s+/g, ' ').trim();
+    if (categoryCell) lastCategory = categoryCell;
+    const category =
+      categoryCell || (options.fillCategoryDown ? lastCategory : '');
 
     if ((!name && !barcode) || (purchasePrice === undefined && salePrice === undefined)) {
       skipped += 1;
       continue;
     }
+
+    if (
+      salePrice === undefined &&
+      purchasePrice !== undefined &&
+      hasSaleColumn &&
+      options.deriveSaleWhenMissing
+    ) {
+      salePrice = suggestedSalePrice(purchasePrice);
+    }
+
     rows.push({
-      line: firstDataRow + r + 1,
+      line: r + 1,
       name,
       barcode,
       brand: cellAt('brand').trim() || undefined,
+      category: category || undefined,
       purchasePrice,
       salePrice,
       raw: cells.join(' | '),

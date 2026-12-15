@@ -131,7 +131,7 @@ export function countCreatable(entries: PriceImportPreviewEntry[]): number {
 /**
  * Önizlemeyi uygular: fiyatı değişen eşleşmiş ürünleri toplu günceller;
  * istenirse eşleşmeyen satırlardan yeni ürünler oluşturur
- * (marka satırdan gelir; kategori "Diğer", birim "Adet" varsayılır).
+ * (marka/kategori satırdan gelir; kategori yoksa "Diğer", birim "Adet").
  */
 export async function applyPriceImport(
   entries: PriceImportPreviewEntry[],
@@ -167,7 +167,7 @@ export async function applyPriceImport(
         name: entry.row.name.trim(),
         barcode: entry.row.barcode,
         brand: entry.row.brand ?? '',
-        category: 'Diğer',
+        category: entry.row.category?.trim() ? entry.row.category.trim() : 'Diğer',
         unit: 'Adet',
         purchasePrice: entry.row.purchasePrice ?? salePrice,
         salePrice,

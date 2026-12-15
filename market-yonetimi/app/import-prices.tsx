@@ -25,23 +25,26 @@ import { parsePriceListFile, type PriceListKind } from '../src/services/priceLis
 import { base64ToBytes } from '../src/services/priceListText';
 import { useStore } from '../src/store/StoreContext';
 import { colors, radius, shadowCard, spacing } from '../src/theme/theme';
-import { ApiError } from '../src/types/api';
 import { formatTL } from '../src/utils/money';
 
 const ACCEPTED_TYPES = [
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
   'text/csv',
   'text/plain',
   'text/comma-separated-values',
 ];
-const ACCEPTED_EXTENSIONS = ['pdf', 'docx', 'csv', 'txt'];
+const ACCEPTED_EXTENSIONS = ['pdf', 'docx', 'xlsx', 'xls', 'csv', 'txt'];
 const MAX_BYTES = 10 * 1024 * 1024;
 const PREVIEW_LIMIT = 100;
 
 const KIND_LABELS: Record<PriceListKind, string> = {
   pdf: 'PDF',
   docx: 'Word (DOCX)',
+  xlsx: 'Excel (XLSX)',
+  xls: 'Excel (XLS)',
   csv: 'CSV',
   txt: 'TXT',
 };
@@ -102,7 +105,7 @@ export default function ImportPricesScreen() {
       if (!asset) return;
 
       if (!ACCEPTED_EXTENSIONS.includes(extensionOf(asset.name))) {
-        toast('Yalnızca PDF, DOCX, CSV ve TXT dosyaları desteklenir', 'warning');
+        toast('Yalnızca PDF, Word, Excel (XLSX/XLS), CSV ve TXT dosyaları desteklenir', 'warning');
         return;
       }
       if (asset.size && asset.size > MAX_BYTES) {
@@ -155,12 +158,7 @@ export default function ImportPricesScreen() {
     } catch (error) {
       console.warn('Fiyatlar aktarılamadı:', error);
       setConfirmOpen(false);
-      if (error instanceof ApiError && error.status === 401) {
-        toast('İşlem için giriş gerekli', 'warning');
-        router.push('/login');
-      } else {
-        toast('Fiyatlar aktarılamadı. Tekrar dene.', 'error');
-      }
+      toast('Fiyatlar aktarılamadı. Tekrar dene.', 'error');
     } finally {
       setApplying(false);
     }
@@ -193,9 +191,9 @@ export default function ImportPricesScreen() {
             <Text style={styles.fieldLabel}>Tedarikçi Fiyat Listesi</Text>
           </View>
           <Text style={styles.desc}>
-            PDF, Word (DOCX), CSV ya da TXT dosyası seç. Satırlar önce barkodla,
-            bulunamazsa ürün adıyla eşleştirilir; eşleşen ürünlerin alış ve satış
-            fiyatları güncellenir.
+            PDF, Word, Excel (XLSX/XLS), CSV ve TXT dosyası seç. Satırlar önce
+            barkodla, bulunamazsa ürün adıyla eşleştirilir; eşleşen ürünlerin
+            alış ve satış fiyatları güncellenir.
           </Text>
           <Text style={styles.hint}>En fazla 10 MB • Taranmış (görüntü) PDF desteklenmez</Text>
           <Pressable
@@ -266,7 +264,7 @@ export default function ImportPricesScreen() {
                 <View style={styles.flex1}>
                   <Text style={styles.toggleLabel}>Eşleşmeyenleri yeni ürün olarak ekle</Text>
                   <Text style={styles.toggleDesc}>
-                    {creatableCount} satır eklenebilir (kategori: Diğer, birim: Adet)
+                    {creatableCount} satır eklenebilir (kategori bilgisi listeden gelir, birim: Adet)
                   </Text>
                 </View>
               </Pressable>

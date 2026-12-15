@@ -1,5 +1,5 @@
 import { isApiMode } from '../config/environment';
-import { OUR_MARKET_ID } from '../data/markets';
+import { marketByApiId, OUR_MARKET_ID, resolveMarketId } from '../data/markets';
 import type {
   MarketPrice,
   MarketPriceResponse,
@@ -11,19 +11,52 @@ import { round2 } from '../utils/money';
 import { foldText } from '../utils/text';
 import { apiClient } from './api/apiClient';
 import { endpoints } from './api/endpoints';
-import { getMockCompetitorPrices } from './mock/marketPrices';
+import {
+  loadPreferences,
+  sanitizeLiveLocation,
+  type LivePriceLocation,
+} from './preferencesService';
+import {
+  sqliteDeleteCompetitorPrice,
+  sqliteLoadCompetitorPricesForProduct,
+  sqliteUpsertCompetitorPrice,
+  sqliteUpsertCompetitorPricesBatch,
+  type CompetitorPriceRecord,
+} from './storage/sqliteStorage';
+
+export type { LivePriceLocation };
 
 /**
  * Market fiyat karşılaştırma servisi.
  *
+ * Yerel modda kullanıcının girdiği gerçek rakip fiyatlarını ve
+ * marketfiyati.org.tr'den çekilen canlı fiyatların SQLite önbelleğini
+ * competitor_prices tablosundan okur; sahte fiyat üretilmez.
  * API modunda ASP.NET Core uç noktasından okur
- * (GET /market-prices?barcode=…). Mock modda deterministik
- * demo fiyatları üretir; ekranlar demo olduğunu etiketten görür.
+ * (GET /market-prices?barcode=…); sonuç boşsa SQLite önbelleğine düşer.
  *
  * Ürün eşleştirme kuralı: öncelik barkod numarasıdır. Barkodu olmayan
  * ürünlerde marka + normalize ürün adı + gramaj anahtarı kullanılır
  * (bkz. matchKey). Farklı gramajlar asla aynı ürün sayılmaz.
+ *
+ * Canlı fiyatlar: POST https://api.marketfiyati.org.tr/api/v2/search
+ * (bkz. fetchLiveMarketPrices). Barkod değil temizlenmiş ürün adı
+ * gönderilir; gelen adaylar başlık/gramaj benzerliğiyle puanlanır.
  */
+
+export function competitorRecordToMarketPrice(row: CompetitorPriceRecord): MarketPrice {
+  return {
+    id: row.id,
+    productId: row.productId,
+    barcode: row.barcode,
+    marketName: row.marketName,
+    marketId: row.marketId || undefined,
+    price: row.price,
+    currency: 'TRY',
+    lastUpdated: row.updatedAt,
+    source: row.source ?? 'local',
+  };
+}
 
 export function extractWeightBase(name: string): number | null {
   const match = name.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|cl)\b/i);
@@ -46,9 +79,8 @@ export function matchKey(product: Pick<Product, 'name' | 'brand' | 'barcode'>): 
 }
 
 /**
- * Senkron karşılaştırma kurucusu (önbellekteki ürün + verilen
- * rakip fiyatları). Verilmezse mock rakip fiyatları kullanır.
- * Dashboard/detay özetleri bu saf fonksiyonu kullanır.
+ * Senkron karşılaştırma kurucusu (ürün + verilen rakip fiyatları).
+ * Verilmezse rakip yok sayılır; sahte fiyat üretilmez.
  */
 export function buildComparison(
   product: Product,
@@ -66,7 +98,7 @@ export function buildComparison(
     source: 'local',
     isOurs: true,
   };
-  const source = competitorPrices ?? getMockCompetitorPrices(product);
+  const source = competitorPrices ?? [];
   const competitors: PriceComparison['rows'] = source
     .filter((price) => foldText(price.marketName) !== foldText(ourMarketName))
     .map((price) => ({ ...price, isOurs: false }));
@@ -89,8 +121,6 @@ export function buildComparison(
   };
 }
 
-const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
 function normalizeResponse(row: MarketPriceResponse): MarketPrice {
   const price = Number(row.price);
   return {
@@ -105,33 +135,394 @@ function normalizeResponse(row: MarketPriceResponse): MarketPrice {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Canlı fiyatlar: marketfiyati.org.tr                                */
+/* ------------------------------------------------------------------ */
+
+export const LIVE_PRICE_API_URL = 'https://api.marketfiyati.org.tr/api/v2/search';
+const LIVE_FETCH_TIMEOUT_MS = 15_000;
+/** Aday eşleşmesi için gereken en düşük benzerlik puanı. */
+const LIVE_MATCH_MIN_SCORE = 0.5;
+
+interface LiveDepotInfo {
+  depotName?: unknown;
+  price?: unknown;
+  unitPrice?: unknown;
+  marketAdi?: unknown;
+  indexTime?: unknown;
+  discount?: unknown;
+}
+
+interface LiveSearchCandidate {
+  id?: unknown;
+  title?: unknown;
+  brand?: unknown;
+  refinedVolumeOrWeight?: unknown;
+  productDepotInfoList?: unknown;
+}
+
+export interface LivePriceFetchResult {
+  productId: string;
+  /** API'den güncel gelenler (kaynak 'api') + önbellekteki diğerleri. */
+  prices: MarketPrice[];
+  /** true: bu çağrıda API'den eşleşen ürün bulundu ve önbellek güncellendi. */
+  fromApi: boolean;
+  keywords: string;
+  matchedTitle?: string;
+  matchedBrand?: string;
+  /** fromApi false ise nedeni ('no-match' | hata metni). */
+  error?: string;
+}
+
+/**
+ * API'ye gönderilecek temiz ürün adı üretir.
+ * Koli/paket ekleri (x12, 4x3, 6x4, 24'lü, *12, DO&CO) ve gramaj birimi
+ * kaldırılır: "İÇİM SÜT YAĞLI 500ML x12" -> "İÇİM SÜT YAĞLI 500".
+ * Barkod asla kullanılmaz.
+ */
+export function cleanSearchKeywords(product: Pick<Product, 'name' | 'brand'>): string {
+  let cleaned = product.name;
+  // Parantez içindeki paket bilgileri (örn. "(4x3)").
+  cleaned = cleaned.replace(/\([^)]*\d+\s*[x×]\s*\d+[^)]*\)/gi, ' ');
+  // Bilinen koli ekleri.
+  cleaned = cleaned.replace(/\bdo\s*&\s*co\b/gi, ' ');
+  cleaned = cleaned.replace(/\d+\s*[x×]\s*\d+/gi, ' '); // 4x3, 6x4
+  cleaned = cleaned.replace(/\bx\s*\d+\b/gi, ' '); // x12, x27, x18
+  cleaned = cleaned.replace(/\*\s*\d+/g, ' '); // *12
+  cleaned = cleaned.replace(/\d+\s*['’]\s*(li|lu|lü|lı)\b/gi, ' '); // 24'lü
+  // Gramaj birimini at, sayıyı bırak: 500ML -> 500, 1L -> 1, 1KG -> 1.
+  cleaned = cleaned.replace(/(\d+(?:[.,]\d+)?)\s*(kg|ml|cl|g|l)\b/gi, '$1');
+  cleaned = cleaned.replace(/\s+/g, ' ').trim().replace(/^[\s•·\-–—*,;]+|[\s•·\-–—*,;]+$/g, '');
+
+  const brand = product.brand.trim();
+  if (brand && cleaned && !foldText(cleaned).includes(foldText(brand))) {
+    cleaned = `${brand} ${cleaned}`;
+  }
+  const fallback = `${brand} ${product.name}`.replace(/\s+/g, ' ').trim();
+  return cleaned || fallback;
+}
+
+function tokenizeForMatch(value: string): string[] {
+  return foldText(value)
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 1);
+}
+
+/** Adayın gramajı: başlık/refined alanından birimli ya da çıplak sayı. */
+function candidateWeightBase(candidate: LiveSearchCandidate): number | null {
+  const title = typeof candidate.title === 'string' ? candidate.title : '';
+  const refined =
+    typeof candidate.refinedVolumeOrWeight === 'string'
+      ? candidate.refinedVolumeOrWeight
+      : '';
+  const withUnit = extractWeightBase(`${title} ${refined}`);
+  if (withUnit !== null) return withUnit;
+  const bare = refined.match(/\d+(?:[.,]\d+)?/);
+  if (!bare) return null;
+  const amount = Number(bare[0].replace(',', '.'));
+  return Number.isFinite(amount) ? Math.round(amount) : null;
+}
+
+/**
+ * Aday puanı: başlık token kapsama + marka + gramaj.
+ * Gramajlar biliniyor ve farklıysa aday reddedilir (-1); farklı gramaj
+ * asla aynı ürün sayılmaz. Marka biliniyor ama adayda yoksa ceza verilir.
+ */
+export function scoreLiveCandidate(
+  product: Product,
+  keywords: string,
+  candidate: LiveSearchCandidate,
+): number {
+  const title = typeof candidate.title === 'string' ? candidate.title : '';
+  const brand = typeof candidate.brand === 'string' ? candidate.brand : '';
+  const refined =
+    typeof candidate.refinedVolumeOrWeight === 'string' ? candidate.refinedVolumeOrWeight : '';
+
+  const productTokens = Array.from(new Set(tokenizeForMatch(`${keywords} ${product.brand}`)));
+  if (productTokens.length === 0) return -1;
+  const candidateTokens = new Set(tokenizeForMatch(`${title} ${brand} ${refined}`));
+  const matched = productTokens.filter((token) => candidateTokens.has(token)).length;
+  if (matched < 2 && productTokens.length > 2) return -1;
+  const coverage = matched / productTokens.length;
+
+  const productWeight = extractWeightBase(product.name);
+  const candidateWeight = candidateWeightBase(candidate);
+  if (productWeight !== null && candidateWeight !== null && productWeight !== candidateWeight) {
+    return -1;
+  }
+
+  let score = coverage * 0.7;
+  if (productWeight !== null && candidateWeight === productWeight) score += 0.2;
+
+  const foldedBrand = foldText(product.brand);
+  if (foldedBrand) {
+    const inCandidate = foldText(`${brand} ${title}`).includes(foldedBrand);
+    score += inCandidate ? 0.2 : -0.2;
+  }
+  return score;
+}
+
+function normalizeIndexTime(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    const date = new Date(value > 1e11 ? value : value * 1000);
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const time = new Date(value).getTime();
+    return Number.isNaN(time) ? undefined : new Date(time).toISOString();
+  }
+  return undefined;
+}
+
+async function loadCachedPrices(productId: string): Promise<MarketPrice[]> {
+  try {
+    const rows = await sqliteLoadCompetitorPricesForProduct(productId);
+    return rows.map(competitorRecordToMarketPrice);
+  } catch {
+    return [];
+  }
+}
+
+async function resolveLiveLocation(
+  location?: LivePriceLocation,
+): Promise<LivePriceLocation> {
+  if (location) return sanitizeLiveLocation(location);
+  const prefs = await loadPreferences();
+  return sanitizeLiveLocation(prefs.livePrices);
+}
+
+/**
+ * Tek ürün için marketfiyati.org.tr'den canlı fiyat çeker.
+ * Eşleşen adayın BİM/A101/Tarım Kredi/Migros (ve ŞOK/CarrefourSA)
+ * fiyatları SQLite önbelleğine source:'api' ile yazılır.
+ * API'ye ulaşılamazsa ya da eşleşme yoksa sahte fiyat üretilmeden
+ * mevcut önbellek/elle girilen fiyatlar döndürülür.
+ */
+export async function fetchLiveMarketPrices(
+  product: Product,
+  options?: { location?: LivePriceLocation },
+): Promise<LivePriceFetchResult> {
+  const keywords = cleanSearchKeywords(product);
+  const cached = () => loadCachedPrices(product.id);
+  if (!keywords) {
+    return { productId: product.id, prices: await cached(), fromApi: false, keywords, error: 'no-match' };
+  }
+
+  let location: LivePriceLocation;
+  try {
+    location = await resolveLiveLocation(options?.location);
+  } catch {
+    location = sanitizeLiveLocation(undefined);
+  }
+
+  let payload: unknown;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LIVE_FETCH_TIMEOUT_MS);
+    try {
+      const response = await fetch(LIVE_PRICE_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({
+          keywords,
+          pages: 0,
+          size: 10,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          distance: location.distance,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`Canlı fiyat API ${response.status} döndü.`);
+      payload = await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (error) {
+    console.warn('Canlı market fiyatları çekilemedi:', error);
+    return {
+      productId: product.id,
+      prices: await cached(),
+      fromApi: false,
+      keywords,
+      error: error instanceof Error ? error.message : 'network',
+    };
+  }
+
+  const content = (payload as { content?: unknown } | null)?.content;
+  const candidates = Array.isArray(content) ? (content as LiveSearchCandidate[]) : [];
+  let best: LiveSearchCandidate | null = null;
+  let bestScore = LIVE_MATCH_MIN_SCORE;
+  for (const candidate of candidates) {
+    const score = scoreLiveCandidate(product, keywords, candidate);
+    if (score >= bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  if (!best) {
+    return { productId: product.id, prices: await cached(), fromApi: false, keywords, error: 'no-match' };
+  }
+
+  const depots = Array.isArray(best.productDepotInfoList)
+    ? (best.productDepotInfoList as LiveDepotInfo[])
+    : [];
+  const lowestByMarket = new Map<string, { marketId: string; marketName: string; price: number; updatedAt?: string }>();
+  for (const depot of depots) {
+    const apiId = typeof depot.marketAdi === 'string' ? depot.marketAdi : '';
+    const market = marketByApiId(apiId);
+    if (!market) continue;
+    const price = Number(depot.price);
+    if (!Number.isFinite(price) || price <= 0) continue;
+    const current = lowestByMarket.get(market.id);
+    if (!current || price < current.price) {
+      lowestByMarket.set(market.id, {
+        marketId: market.id,
+        marketName: market.name,
+        price: round2(price),
+        updatedAt: normalizeIndexTime(depot.indexTime),
+      });
+    }
+  }
+  if (lowestByMarket.size === 0) {
+    return { productId: product.id, prices: await cached(), fromApi: false, keywords, error: 'no-match' };
+  }
+
+  try {
+    await sqliteUpsertCompetitorPricesBatch(
+      Array.from(lowestByMarket.values()).map((entry) => ({
+        productId: product.id,
+        barcode: product.barcode,
+        marketName: entry.marketName,
+        marketId: entry.marketId,
+        source: 'api' as const,
+        price: entry.price,
+        updatedAt: entry.updatedAt,
+      })),
+    );
+  } catch (error) {
+    console.warn('Canlı fiyatlar önbelleğe yazılamadı:', error);
+    return {
+      productId: product.id,
+      prices: await cached(),
+      fromApi: false,
+      keywords,
+      error: error instanceof Error ? error.message : 'cache',
+    };
+  }
+
+  return {
+    productId: product.id,
+    prices: await cached(),
+    fromApi: true,
+    keywords,
+    matchedTitle: typeof best.title === 'string' ? best.title : undefined,
+    matchedBrand: typeof best.brand === 'string' ? best.brand : undefined,
+  };
+}
+
+export interface BulkLivePricesSummary {
+  results: { product: Product; result: LivePriceFetchResult }[];
+  /** API'den eşleşip güncellenen ürün sayısı. */
+  updatedCount: number;
+  total: number;
+}
+
+/**
+ * Çoklu ürün için canlı fiyatları kuyrukla çeker: en fazla `concurrency`
+ * (varsayılan 3, en çok 4) eşzamanlı istek gider; rate-limit dostudur.
+ * Bir ürünün hatası diğerlerini durdurmaz.
+ */
+export async function fetchLiveMarketPricesForProducts(
+  products: Product[],
+  options?: {
+    location?: LivePriceLocation;
+    concurrency?: number;
+    onProgress?: (done: number, total: number) => void;
+  },
+): Promise<BulkLivePricesSummary> {
+  const total = products.length;
+  const results: { product: Product; result: LivePriceFetchResult }[] = new Array(total);
+  if (total === 0) return { results: [], updatedCount: 0, total: 0 };
+
+  const location = await resolveLiveLocation(options?.location).catch(() =>
+    sanitizeLiveLocation(undefined),
+  );
+  const concurrency = Math.min(4, Math.max(1, Math.round(options?.concurrency ?? 3)));
+  let nextIndex = 0;
+  let done = 0;
+
+  async function worker(): Promise<void> {
+    for (;;) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= total) return;
+      const product = products[index];
+      const result = await fetchLiveMarketPrices(product, { location }).catch(
+        async (): Promise<LivePriceFetchResult> => ({
+          productId: product.id,
+          prices: await loadCachedPrices(product.id),
+          fromApi: false,
+          keywords: cleanSearchKeywords(product),
+          error: 'network',
+        }),
+      );
+      results[index] = { product, result };
+      done += 1;
+      options?.onProgress?.(done, total);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+  return {
+    results,
+    updatedCount: results.filter((entry) => entry.result.fromApi).length,
+    total,
+  };
+}
+
 export const marketPriceService = {
-  /** Ürünün rakip market fiyatları (API veya mock). */
+  /** Ürünün rakip market fiyatları (yerel kayıtlar veya API). */
   async getCompetitorPrices(product: Product): Promise<MarketPrice[]> {
     if (isApiMode) {
-      if (!product.barcode.trim()) {
-        // Barkodsuz ürün: eşleştirme sunucuda ürün kimliği üzerinden yapılır.
-        try {
-          const rows = await apiClient.get<MarketPriceResponse[]>(
-            endpoints.marketPrices(product.id),
-          );
-          return rows.map(normalizeResponse);
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 404) return [];
-          throw error;
-        }
-      }
       try {
-        const rows = await apiClient.get<MarketPriceResponse[]>(
-          endpoints.marketPricesByBarcode(product.barcode),
-        );
-        return rows.map(normalizeResponse);
+        const rows = !product.barcode.trim()
+          ? // Barkodsuz ürün: eşleştirme sunucuda ürün kimliği üzerinden yapılır.
+            await apiClient.get<MarketPriceResponse[]>(endpoints.marketPrices(product.id))
+          : await apiClient.get<MarketPriceResponse[]>(
+              endpoints.marketPricesByBarcode(product.barcode),
+            );
+        const remote = rows.map(normalizeResponse);
+        if (remote.length > 0) return remote;
+        // Uzakta kayıt yoksa canlı API önbelleğine / elle girilenlere düşülür.
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return [];
-        throw error;
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
       }
     }
-    return getMockCompetitorPrices(product);
+    const rows = await sqliteLoadCompetitorPricesForProduct(product.id);
+    return rows.map(competitorRecordToMarketPrice);
+  },
+
+  async addCompetitorPrice(input: {
+    id?: string;
+    product: Product;
+    marketName: string;
+    price: number;
+  }): Promise<MarketPrice> {
+    const record = await sqliteUpsertCompetitorPrice({
+      id: input.id,
+      productId: input.product.id,
+      barcode: input.product.barcode,
+      marketName: input.marketName,
+      marketId: resolveMarketId({ marketName: input.marketName }) ?? '',
+      source: 'local',
+      price: input.price,
+    });
+    return competitorRecordToMarketPrice(record);
+  },
+
+  async deleteCompetitorPrice(id: string): Promise<void> {
+    await sqliteDeleteCompetitorPrice(id);
   },
 
   /** Karşılaştırma ekranı için tam sonuç. */
@@ -145,11 +536,29 @@ export const marketPriceService = {
         return buildComparison(product, ourMarketName, remote);
       } catch (error) {
         console.warn('Market fiyatlari APIden okunamadi:', error);
-        return buildComparison(product, ourMarketName, []);
+        const cached = await loadCachedPrices(product.id);
+        return buildComparison(product, ourMarketName, cached);
       }
     }
-    await delay(450);
-    return buildComparison(product, ourMarketName);
+    const local = await this.getCompetitorPrices(product).catch(() => [] as MarketPrice[]);
+    return buildComparison(product, ourMarketName, local);
+  },
+
+  /** marketfiyati.org.tr'den tek ürünün canlı fiyatlarını çekip önbellekler. */
+  fetchLiveMarketPrices(product: Product, options?: { location?: LivePriceLocation }) {
+    return fetchLiveMarketPrices(product, options);
+  },
+
+  /** Çoklu ürün için kuyruklu toplu canlı fiyat çekimi. */
+  fetchLiveMarketPricesForProducts(
+    products: Product[],
+    options?: {
+      location?: LivePriceLocation;
+      concurrency?: number;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ) {
+    return fetchLiveMarketPricesForProducts(products, options);
   },
 
   buildComparison,
@@ -161,5 +570,8 @@ export async function fetchComparison(
 ): Promise<PriceComparison> {
   return marketPriceService.fetchComparison(product, ourMarketName);
 }
+
+/** Toplu canlı çekim için kısa takma ad. */
+export const fetchLivePricesForProducts = fetchLiveMarketPricesForProducts;
 
 export { OUR_MARKET_ID };

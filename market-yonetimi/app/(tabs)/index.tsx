@@ -9,9 +9,12 @@ import {
   Percent,
   ScanBarcode,
   Search,
+  ShieldAlert,
   ShoppingBasket,
+  ShoppingCart,
   TrendingDown,
   TrendingUp,
+  Wallet,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -34,7 +37,16 @@ import {
 } from '../../src/components/primitives';
 import { usePulse, SkeletonBlock } from '../../src/components/Skeleton';
 import { isMockMode } from '../../src/config/environment';
-import { buildComparison, marketPriceService } from '../../src/services/marketPriceService';
+import {
+  buildComparison,
+  competitorRecordToMarketPrice,
+} from '../../src/services/marketPriceService';
+import { getBackupReminderState } from '../../src/services/storage/backupService';
+import {
+  sqliteGetTodaySalesStats,
+  sqliteLoadCompetitorPrices,
+  type TodaySalesStats,
+} from '../../src/services/storage/sqliteStorage';
 import {
   loadPreferences,
   type NotificationPreferences,
@@ -59,6 +71,25 @@ export default function DashboardScreen() {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [todaySales, setTodaySales] = useState<TodaySalesStats | null>(null);
+  const [backupReminder, setBackupReminder] = useState(false);
+
+  const loadTodaySales = useCallback(async () => {
+    try {
+      setTodaySales(await sqliteGetTodaySalesStats());
+    } catch {
+      // Satış özeti okunamazsa kartlar 0 gösterir; ana ekran yine çalışır.
+    }
+  }, []);
+
+  const loadBackupReminder = useCallback(async () => {
+    try {
+      const state = await getBackupReminderState();
+      setBackupReminder(state.needsReminder);
+    } catch {
+      // Yedek durumu okunamazsa banner gizlenir.
+    }
+  }, []);
   const pulse = usePulse();
 
   useFocusEffect(
@@ -69,10 +100,12 @@ export default function DashboardScreen() {
           if (alive) setNotifPrefs(prefs.notifications);
         })
         .catch(() => undefined);
+      void loadTodaySales();
+      void loadBackupReminder();
       return () => {
         alive = false;
       };
-    }, []),
+    }, [loadTodaySales, loadBackupReminder]),
   );
 
   const handlePullRefresh = async () => {
@@ -82,6 +115,8 @@ export default function DashboardScreen() {
       await refresh();
       const prefs = await loadPreferences().catch(() => null);
       if (prefs) setNotifPrefs(prefs.notifications);
+      await loadTodaySales();
+      await loadBackupReminder();
     } finally {
       setRefreshing(false);
     }
@@ -146,17 +181,26 @@ export default function DashboardScreen() {
           description: `${p.name} — ${formatAmount(p.stockQuantity)} ${p.unit} kaldı`,
           productId: p.id,
         }));
-      // Mock modda sahte gecikmeyi beklemeden aynı demo fiyatları senkron kur;
-      // API modunda gerçek fiyatlar ağdan çekilir.
-      const comparisons = !(notifPrefs.enabled && notifPrefs.priceAlerts)
-        ? products.map(() => null)
-        : isMockMode
-        ? products.map((product) => buildComparison(product, marketName))
-        : await Promise.all(
-            products.map((product) =>
-              marketPriceService.fetchComparison(product, marketName).catch(() => null),
-            ),
-          );
+      // Rakip uyarıları yalnızca kullanıcının girdiği gerçek fiyatlardan kurulur.
+      let comparisons: Array<ReturnType<typeof buildComparison> | null>;
+      if (!(notifPrefs.enabled && notifPrefs.priceAlerts)) {
+        comparisons = products.map(() => null);
+      } else if (isMockMode) {
+        const records = await sqliteLoadCompetitorPrices().catch(() => []);
+        const byProduct = new Map<string, ReturnType<typeof competitorRecordToMarketPrice>[]>();
+        for (const record of records) {
+          const list = byProduct.get(record.productId) ?? [];
+          list.push(competitorRecordToMarketPrice(record));
+          byProduct.set(record.productId, list);
+        }
+        comparisons = products.map((product) =>
+          buildComparison(product, marketName, byProduct.get(product.id) ?? []),
+        );
+      } else {
+        comparisons = products.map((product) =>
+          buildComparison(product, marketName, []),
+        );
+      }
       const priceAlerts: AlertItem[] = products
         .map((product, index) => ({ product, comparison: comparisons[index] }))
         .filter((item) => item.comparison && !item.comparison.ourIsCheapest)
@@ -254,6 +298,54 @@ export default function DashboardScreen() {
           </View>
         </View>
 
+        {backupReminder ? (
+          <Pressable
+            onPress={() => router.push('/settings')}
+            style={({ pressed }) => [styles.backupBanner, { opacity: pressed ? 0.92 : 1 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Verilerinizi korumak için yedek alın, Ayarlar'a git"
+          >
+            <View style={styles.backupBannerIconWrap}>
+              <ShieldAlert size={19} color={colors.warning} strokeWidth={2.1} />
+            </View>
+            <View style={styles.flex1}>
+              <Text style={styles.backupBannerTitle}>Verilerinizi korumak için yedek alın</Text>
+              <Text style={styles.backupBannerDesc}>
+                Son yedeğiniz 7 günden eski veya hiç alınmamış.
+              </Text>
+            </View>
+            <Text style={styles.backupBannerAction}>Ayarlar</Text>
+          </Pressable>
+        ) : null}
+
+        <View style={styles.todayRow}>
+          <View style={styles.statWrap}>
+            <StatCard
+              icon={Wallet}
+              label="Bugünkü Ciro"
+              value={formatTL(todaySales?.revenue ?? 0)}
+              sub="bugün"
+            />
+          </View>
+          <View style={styles.statWrap}>
+            <StatCard
+              icon={TrendingUp}
+              label="Bugünkü Kâr"
+              value={formatTL(todaySales?.profit ?? 0)}
+              sub="bugün"
+              tone={(todaySales?.profit ?? 0) < 0 ? 'warning' : 'primary'}
+            />
+          </View>
+          <View style={styles.statWrap}>
+            <StatCard
+              icon={ShoppingCart}
+              label="Bugünkü Satış Adedi"
+              value={String(todaySales?.saleCount ?? 0)}
+              sub={`${formatAmount(todaySales?.itemCount ?? 0)} ürün`}
+            />
+          </View>
+        </View>
+
         {loadError ? (
           <View style={styles.loadErrorCard}>
             <Text style={styles.loadErrorText}>
@@ -304,6 +396,20 @@ export default function DashboardScreen() {
         >
           <ScanBarcode size={23} color={colors.white} strokeWidth={2.1} />
           <Text style={styles.scanButtonText}>Barkod Oku</Text>
+          <ArrowRight size={20} color={colors.white} strokeWidth={2.3} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => router.push('/quick-sale')}
+          style={({ pressed }) => [
+            styles.quickSaleButton,
+            { opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Hızlı satış, kasayı aç"
+        >
+          <ShoppingCart size={23} color={colors.white} strokeWidth={2.1} />
+          <Text style={styles.quickSaleButtonText}>Hızlı Satış / Kasa</Text>
           <ArrowRight size={20} color={colors.white} strokeWidth={2.3} />
         </Pressable>
 
@@ -641,6 +747,42 @@ const styles = StyleSheet.create({
     ...shadowCard,
   },
   scanButtonText: { color: colors.white, fontSize: 17, fontWeight: '800', flex: 1, textAlign: 'center' },
+  quickSaleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.primaryDeep,
+    borderRadius: radius.lg,
+    height: 58,
+    paddingHorizontal: spacing.lg,
+    marginBottom: spacing.lg,
+    ...shadowCard,
+  },
+  quickSaleButtonText: { color: colors.white, fontSize: 17, fontWeight: '800', flex: 1, textAlign: 'center' },
+  todayRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
+  backupBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.goldSoft,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+  },
+  backupBannerIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupBannerTitle: { fontSize: 14.5, fontWeight: '800', color: colors.ink },
+  backupBannerDesc: { fontSize: 12.5, color: colors.inkSoft, marginTop: 2, lineHeight: 17 },
+  backupBannerAction: { fontSize: 14, fontWeight: '800', color: colors.primaryDark },
   addCard: {
     flex: 1,
     backgroundColor: colors.surface,

@@ -1,11 +1,18 @@
 import type { PriceHistoryEntry, Product } from '../../types';
-import { round2 } from '../../utils/money';
+import { round2, suggestedSalePrice } from '../../utils/money';
 
 /**
- * Mock ürün verileri ve seed yardımcıları.
- * Backend hazır olunca bu dosya kullanılmaz;
- * servis katmanı API modunda apiClient üzerinden okur.
+ * Başlangıç kataloğu: SEHER GIDA – BAKKAL fiyat listesi (gerçek ürünler).
+ * Eski sahte demo ürünleri (Coca-Cola, Fanta, Ülker Çikolata vb.) kaldırıldı;
+ * SQLite ilk kurulumunda ve "Kataloğu Yenile" ile bu katalog yüklenir
+ * (bkz. store/persistence — seed sürümü).
+ *
+ * Azami Satış Fiyatı `-` olan ürünlerde satış fiyatı, KDV Dahil (Adet)
+ * alış fiyatının %20 fazlası olarak yuvarlanmış biçimde türetilir
+ * (bkz. suggestedSalePrice). Alış fiyatı her satırda KDV Dahil (Adet)
+ * sütunudur. Ürün kimliği tedarikçi Kod’undan türetilir (örn. seher-04254-07).
  */
+
 function daysAgo(days: number, hours = 0): string {
   const d = new Date();
   d.setDate(d.getDate() - days);
@@ -34,237 +41,361 @@ export const PRESET_IMAGES: { label: string; url: string }[] = [
   { label: 'Çay', url: img('photo-1544787219-7f47ccb76574') },
 ];
 
-type Seed = Omit<Product, 'createdAt' | 'updatedAt'> & {
-  createdDaysAgo: number;
-  updatedDaysAgo: number;
-};
-
-const SEEDS: Seed[] = [
-  {
-    id: 'p-coke-1l',
-    name: 'Coca-Cola 1 L',
-    barcode: '5449000000996',
-    brand: 'Coca-Cola',
-    category: 'İçecek',
-    unit: 'L',
-    purchasePrice: 32.4,
-    salePrice: 45.0,
-    stockQuantity: 48,
-    imageUrl: PRESET_IMAGES[0].url,
-    createdDaysAgo: 64,
-    updatedDaysAgo: 2,
-  },
-  {
-    id: 'p-sut-1l',
-    name: 'Süt 1 L',
-    barcode: '8690525000117',
-    brand: 'Pınar',
-    category: 'Süt & Kahvaltılık',
-    unit: 'L',
-    purchasePrice: 18.9,
-    salePrice: 24.75,
-    stockQuantity: 42,
-    imageUrl: PRESET_IMAGES[1].url,
-    createdDaysAgo: 58,
-    updatedDaysAgo: 1,
-  },
-  {
-    id: 'p-kasar-400',
-    name: 'Kaşar Peyniri 400 g',
-    barcode: '8690066104203',
-    brand: 'Sütaş',
-    category: 'Süt & Kahvaltılık',
-    unit: 'Paket',
-    purchasePrice: 96.5,
-    salePrice: 129.9,
-    stockQuantity: 18,
-    imageUrl: PRESET_IMAGES[2].url,
-    createdDaysAgo: 51,
-    updatedDaysAgo: 4,
-  },
-  {
-    id: 'p-yumurta-15',
-    name: 'Gezen Tavuk Yumurtası 15 Adet',
-    barcode: '8690631001528',
-    brand: 'Anadolu Çiftliği',
-    category: 'Süt & Kahvaltılık',
-    unit: 'Paket',
-    purchasePrice: 74.0,
-    salePrice: 98.5,
-    stockQuantity: 26,
-    imageUrl: PRESET_IMAGES[3].url,
-    createdDaysAgo: 44,
-    updatedDaysAgo: 3,
-  },
-  {
-    id: 'p-ekmek-400',
-    name: 'Somun Ekmek 400 g',
-    barcode: '20200452',
-    brand: 'Usta Fırın',
-    category: 'Fırın',
-    unit: 'Adet',
-    purchasePrice: 7.5,
-    salePrice: 12.5,
-    stockQuantity: 60,
-    imageUrl: PRESET_IMAGES[4].url,
-    createdDaysAgo: 40,
-    updatedDaysAgo: 0,
-  },
-  {
-    id: 'p-yag-1l',
-    name: 'Ayçiçek Yağı 1 L',
-    barcode: '8690504010241',
-    brand: 'Yudum',
-    category: 'Bakliyat & Makarna',
-    unit: 'L',
-    purchasePrice: 52.3,
-    salePrice: 69.9,
-    stockQuantity: 8,
-    imageUrl: PRESET_IMAGES[5].url,
-    createdDaysAgo: 38,
-    updatedDaysAgo: 6,
-  },
-  {
-    id: 'p-bal-460',
-    name: 'Çiçek Balı 460 g',
-    barcode: '8690708004602',
-    brand: 'Balparmak',
-    category: 'Süt & Kahvaltılık',
-    unit: 'Adet',
-    purchasePrice: 138.0,
-    salePrice: 179.9,
-    stockQuantity: 12,
-    imageUrl: PRESET_IMAGES[6].url,
-    createdDaysAgo: 35,
-    updatedDaysAgo: 5,
-  },
-  {
-    id: 'p-kahve-250',
-    name: 'Filtre Kahve 250 g',
-    barcode: '8690523002506',
-    brand: 'Tchibo',
-    category: 'İçecek',
-    unit: 'Paket',
-    purchasePrice: 84.6,
-    salePrice: 119.9,
-    stockQuantity: 21,
-    imageUrl: PRESET_IMAGES[7].url,
-    createdDaysAgo: 30,
-    updatedDaysAgo: 2,
-  },
-  {
-    id: 'p-pirinc-1kg',
-    name: 'Baldo Pirinç 1 kg',
-    barcode: '8690703001008',
-    brand: 'Duru',
-    category: 'Bakliyat & Makarna',
-    unit: 'kg',
-    purchasePrice: 61.2,
-    salePrice: 84.9,
-    stockQuantity: 34,
-    imageUrl: PRESET_IMAGES[8].url,
-    createdDaysAgo: 27,
-    updatedDaysAgo: 3,
-  },
-  {
-    id: 'p-makarna-500',
-    name: 'Spagetti Makarna 500 g',
-    barcode: '8076809510349',
-    brand: 'Barilla',
-    category: 'Bakliyat & Makarna',
-    unit: 'Paket',
-    purchasePrice: 28.4,
-    salePrice: 39.9,
-    stockQuantity: 57,
-    imageUrl: PRESET_IMAGES[9].url,
-    createdDaysAgo: 24,
-    updatedDaysAgo: 7,
-  },
-  {
-    id: 'p-cikolata-80',
-    name: 'Sütlü Çikolata 80 g',
-    barcode: '8690504000808',
-    brand: 'Ülker',
-    category: 'Atıştırmalık',
-    unit: 'Adet',
-    purchasePrice: 19.8,
-    salePrice: 29.9,
-    stockQuantity: 89,
-    imageUrl: PRESET_IMAGES[10].url,
-    createdDaysAgo: 21,
-    updatedDaysAgo: 1,
-  },
-  {
-    id: 'p-domates-1kg',
-    name: 'Domates (Yerli) 1 kg',
-    barcode: '8697001000013',
-    brand: 'Halde',
-    category: 'Meyve & Sebze',
-    unit: 'kg',
-    purchasePrice: 14.6,
-    salePrice: 24.9,
-    stockQuantity: 37,
-    imageUrl: PRESET_IMAGES[11].url,
-    createdDaysAgo: 14,
-    updatedDaysAgo: 0,
-  },
-  {
-    id: 'p-muz-1kg',
-    name: 'Muz 1 kg',
-    barcode: '8697001000020',
-    brand: 'Halde',
-    category: 'Meyve & Sebze',
-    unit: 'kg',
-    purchasePrice: 31.5,
-    salePrice: 47.9,
-    stockQuantity: 4,
-    imageUrl: PRESET_IMAGES[12].url,
-    createdDaysAgo: 11,
-    updatedDaysAgo: 1,
-  },
-  {
-    id: 'p-sampuan-500',
-    name: 'Şampuan 500 ml',
-    barcode: '8690527085004',
-    brand: 'Elidor',
-    category: 'Temizlik & Bakım',
-    unit: 'Adet',
-    purchasePrice: 57.9,
-    salePrice: 84.9,
-    stockQuantity: 16,
-    imageUrl: PRESET_IMAGES[13].url,
-    createdDaysAgo: 8,
-    updatedDaysAgo: 4,
-  },
-  {
-    id: 'p-cay-500',
-    name: 'Rize Çayı 500 g',
-    barcode: '8690702005006',
-    brand: 'Çaykur',
-    category: 'İçecek',
-    unit: 'Paket',
-    purchasePrice: 88.0,
-    salePrice: 124.9,
-    stockQuantity: 29,
-    imageUrl: PRESET_IMAGES[14].url,
-    createdDaysAgo: 3,
-    updatedDaysAgo: 0,
-  },
-  {
-    id: 'p-su-15l',
-    name: 'İçme Suyu 1,5 L',
-    barcode: '8690507001506',
-    brand: 'Pınar',
-    category: 'İçecek',
-    unit: 'L',
-    purchasePrice: 6.2,
-    salePrice: 9.5,
-    stockQuantity: 120,
-    imageUrl: PRESET_IMAGES[0].url,
-    createdDaysAgo: 1,
-    updatedDaysAgo: 1,
-  },
+/**
+ * Kod | Alt Kategori | Ürün Adı | Barkod | Gramaj | Birim | Koli Adet |
+ * KDV Dahil Alış (TL) | Azami Satış (TL; yoksa null → %20 ile türetilir)
+ */
+type CatalogRow = [
+  code: string,
+  category: string,
+  name: string,
+  barcode: string,
+  gramaj: number,
+  birim: string,
+  koliAdet: number,
+  purchasePrice: number,
+  salePrice: number | null,
 ];
+
+const CATALOG_ROWS: CatalogRow[] = [
+  // DOĞAL YOĞURT
+  ['04254-07', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 150GRx48', '8692971024349', 150, 'GR', 48, 14.25, null],
+  ['04211-08', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 500GRx18', '8692971421155', 500, 'GR', 18, 40.8, 49.5],
+  ['04205-07', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 750GRx9', '8692971020532', 750, 'GR', 9, 60.41, 72.5],
+  ['04280-06', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 1KGx8', '8692971020525', 1000, 'GR', 8, 79.08, 95],
+  ['04284-05', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 1200GRx5', '8692971428451', 1200, 'GR', 5, 93.7, 112.5],
+  ['04254-04', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 2KGx4', '8690504425441', 2000, 'GR', 4, 132.89, 159.5],
+  ['04203-00', 'DOĞAL YOĞURT', 'İÇİM YOĞURT TAM YAĞLI 9KGx1', '8692971024370', 9000, 'GR', 1, 642.27, null],
+  // YARIM YAĞLI YOĞURT
+  ['04258-02', 'YARIM YAĞLI YOĞURT', 'İÇİM YOĞURT YARIM YAĞLI 150GRx48', '8692971425825', 150, 'GR', 48, 10.28, null],
+  ['04254-01', 'YARIM YAĞLI YOĞURT', 'İÇİM YOĞURT YARIM YAĞLI 2 KGx4', '8692971425412', 2000, 'GR', 4, 120.82, 145],
+  ['04351-08', 'YARIM YAĞLI YOĞURT', 'İÇİM YOĞURT YARIM YAĞLI 3 KGx4', '8692971435183', 3000, 'GR', 4, 165.61, 199],
+  ['04256-06', 'YARIM YAĞLI YOĞURT', 'İÇİM YOĞURT YARIM YAĞLI 5KGx2', '8690504425694', 5000, 'GR', 2, 290.88, null],
+  ['04211-04', 'YARIM YAĞLI YOĞURT', 'İÇİM YOĞURT YARIM YAĞLI 10KGx1', '8692971421148', 10000, 'GR', 1, 528.23, null],
+  // AZ YAĞLI YOĞURT
+  ['04211-07', 'AZ YAĞLI YOĞURT', 'İÇİM YOĞURT AZ YAĞLI 10KGx1', '8692971421179', 10000, 'GR', 1, 518.13, null],
+  // KAYMAKLI YOĞURT
+  ['04259-01', 'KAYMAKLI YOĞURT', 'İÇİM YOĞURT KAYMAKLI 1KGx12', '8692971425580', 1000, 'GR', 12, 99.59, 119.5],
+  ['04208-00', 'KAYMAKLI YOĞURT', 'İÇİM YOĞURT KAYMAKLI 1250GRx8', '8692971020808', 1250, 'GR', 8, 120.77, null],
+  // LAKTOZSUZ YOĞURT
+  ['04211-01', 'LAKTOZSUZ YOĞURT', 'İÇİM RAHAT LAKTOZSUZ YOĞURT 750GRx9', '8692971421117', 750, 'GR', 9, 65.79, 79.5],
+  // ORGANİK YOĞURT
+  ['04280-05', 'ORGANİK YOĞURT', 'İÇİM ORGANİK YOĞURT 750GRx5', '8692971428055', 750, 'GR', 5, 80.04, 100],
+  // SÜZME YOĞURT
+  ['04247-06', 'SÜZME YOĞURT', 'İÇİM SÜZME YOĞURT 500GX9', '8692971424767', 500, 'GR', 9, 78.5, 95],
+  ['04247-02', 'SÜZME YOĞURT', 'İÇİM SÜZME YOĞURT 900GX8', '8692971424729', 900, 'GR', 8, 143.63, 174],
+  ['04284-06', 'SÜZME YOĞURT', 'İÇİM YOĞURT SÜZME 5KGx1', '8692971428468', 5000, 'GR', 1, 706.19, null],
+  ['04284-08', 'SÜZME YOĞURT', 'İÇİM YOĞURT SÜZME 10KGx1', '8692971428482', 10000, 'GR', 1, 1392.94, null],
+  ['04285-03', 'SÜZME YOĞURT', 'İÇİM YOĞURT SÜZME 10KGX1 DO&CO', '8692971428536', 10000, 'GR', 1, 1392.94, null],
+  // BARDAK AYRAN
+  ['04233-02', 'BARDAK AYRAN', 'İÇİM BARDAK AYRAN YARIM YAĞLI 150MLx20', '8692971423326', 150, 'ML', 20, 8.32, 10.5],
+  ['04233-07', 'BARDAK AYRAN', 'İÇİM BARDAK AYRAN YARIM YAĞLI 170MLx20', '8692971423371', 170, 'ML', 20, 8.84, 11],
+  ['04291-07', 'BARDAK AYRAN', 'İÇİM BARDAK AYRAN TAM YAĞLI 200MLx20', '8692971429175', 200, 'ML', 20, 10.33, 13],
+  ['04206-08', 'BARDAK AYRAN', 'İÇİM BARDAK AYRAN TAM YAĞLI 270MLX12', '8692971420684', 270, 'ML', 12, 14.43, 18],
+  ['04206-02', 'BARDAK AYRAN', 'İÇİM BARDAK AYRAN TAM YAĞLI 285MLx12', '8692971020624', 285, 'ML', 12, 14.87, 18.5],
+  // ŞİŞE AYRAN
+  ['04210-06', 'ŞİŞE AYRAN', 'İÇİM ŞİŞE AYRAN TAM YAĞLI 1LTx6', '8690504420712', 1000, 'ML', 6, 45.15, 55],
+  ['04234-05', 'ŞİŞE AYRAN', 'İÇİM ŞİŞE AYRAN TAM YAĞLI 1,5LTx6', '8692971023205', 1500, 'ML', 6, 66.66, 80],
+  ['04232-02', 'ŞİŞE AYRAN', 'İÇİM ŞİŞE AYRAN TAM YAĞLI 2LTX8', '8692971423227', 2000, 'ML', 8, 82.82, 99.5],
+  // YAĞLI SADE SÜT
+  ['04101-08', 'YAĞLI SADE SÜT', 'İÇİM SÜT YAĞLI 200ML x27', '8690504096009', 200, 'ML', 27, 16.46, 20.5],
+  ['04102-03', 'YAĞLI SADE SÜT', 'İÇİM SÜT YAĞLI LEAF 200MLX27', '8690504096009', 200, 'ML', 27, 16.46, 20.5],
+  ['04105-05', 'YAĞLI SADE SÜT', 'İÇİM SÜT YAĞLI 200ML 6x4', '8692971933283', 1200, 'ML', 4, 98.78, 123],
+  ['04110-07', 'YAĞLI SADE SÜT', 'İÇİM SÜT YAĞLI 500ML x12', '8690504095507', 500, 'ML', 12, 34.11, 42.5],
+  ['04104-01', 'YAĞLI SADE SÜT', 'İÇİM SÜT YAĞLI 1LT x12', '8692971095011', 1000, 'ML', 12, 55.16, 67.5],
+  ['04100-07', 'YAĞLI SADE SÜT', 'İÇİM SÜT YAĞLI 1LT 4x3', '8692971024721', 4000, 'ML', 3, 220.62, 270],
+  ['04104-02', 'YAĞLI SADE SÜT', 'İÇİM SÜT BARİSTA 1LTX12', '8692971410425', 1000, 'ML', 12, 55.62, 69.5],
+  // YARIM YAĞLI SADE SÜT
+  ['04101-03', 'YARIM YAĞLI SADE SÜT', 'İÇİM SÜT YARIM YAĞLI 200ML x27', '8692971410135', 200, 'ML', 27, 12.79, 16],
+  ['04102-04', 'YARIM YAĞLI SADE SÜT', 'İÇİM SÜT YARIM YAĞLI LEAF 200MLX27', '8692971410135', 200, 'ML', 27, 12.79, 16],
+  ['04130-07', 'YARIM YAĞLI SADE SÜT', 'İÇİM SÜT YARIM YAĞLI 1LT x12', '8692971413075', 1000, 'ML', 12, 47.43, 57.5],
+  ['04130-08', 'YARIM YAĞLI SADE SÜT', 'İÇİM SÜT YARIM YAĞLI 1LT 4x3', '8692971413082', 4000, 'ML', 3, 189.72, 230],
+  // LAKTOZSUZ SÜT
+  ['04119-06', 'LAKTOZSUZ SÜT', 'İÇİM RAHAT LAKTOZSUZ SÜT 200ML x27', '8692971411965', 200, 'ML', 27, 17.21, 21],
+  ['04110-08', 'LAKTOZSUZ SÜT', 'İÇİM RAHAT LAKTOZSUZ SÜT 500ML x12', '8692971411088', 500, 'ML', 12, 36.16, 45],
+  ['04109-03', 'LAKTOZSUZ SÜT', 'İÇİM RAHAT LAKTOZSUZ SÜT 1LT x12', '8690504410911', 1000, 'ML', 12, 52.53, 65],
+  // DEVAM SÜTÜ
+  ['04167-01', 'DEVAM SÜTÜ', 'İÇİM DEVAM SÜTÜ 200ML x27', '8692971416717', 200, 'ML', 27, 20.2, 25],
+  ['04164-03', 'DEVAM SÜTÜ', 'İÇİM DEVAM SÜTÜ 1LT x12', '8692971416434', 1000, 'ML', 12, 63.63, 79.5],
+  // ORGANİK SÜT
+  ['04353-05', 'ORGANİK SÜT', 'İÇİM ORGANİK SÜT 200ML x27', '8692971435350', 200, 'ML', 27, 22.22, 27.5],
+  ['04353-01', 'ORGANİK SÜT', 'İÇİM ORGANİK SÜT 200ML 6x4', '8692971435312', 1200, 'ML', 4, 133.32, 165],
+  ['04353-06', 'ORGANİK SÜT', 'İÇİM ORGANİK SÜT 1LT x12', '8692971435367', 1000, 'ML', 12, 65.65, 80],
+  // LIGHT SÜT
+  ['04156-00', 'LIGHT SÜT', 'İÇİM LIGHT SÜT 1LT x12', '8690504415602', 1000, 'ML', 12, 51.65, 65],
+  ['04156-07', 'LIGHT SÜT', 'İÇİM SÜT %0,5 YAĞLI 1LTX12', '8692971415673', 1000, 'ML', 12, 43.14, 52.5],
+  // PROTEİN SÜT
+  ['04356-05', 'PROTEİN SÜT', 'İÇİM FİT KAKAO 400ML x6', '8692971435657', 400, 'ML', 6, 54.04, 67.5],
+  ['04356-06', 'PROTEİN SÜT', 'İÇİM FİT KAHVE 400ML x6', '8692971435664', 400, 'ML', 6, 54.04, 67.5],
+  ['04356-02', 'PROTEİN SÜT', 'İÇİM FİT ÇİLEKLİ 400ML x6', '8692971435626', 400, 'ML', 6, 54.04, 67.5],
+  ['04356-01', 'PROTEİN SÜT', 'İÇİM FİT VANİLYA 400ML x6', '8692971435619', 400, 'ML', 6, 54.04, 67.5],
+  ['04131-00', 'PROTEİN SÜT', 'İÇİM YÜKSEK PROTEİNLİ SÜT 1LTX12', '8692971413105', 1000, 'ML', 12, 65.65, 82.5],
+  // ALPİMİLK SÜT
+  ['04104-12', 'ALPİMİLK SÜT', 'ALPİMİLK SÜT AROMALI ÇİKOLATALI 180MLX27', '8692971024158', 180, 'ML', 27, 14.83, 18.5],
+  ['04107-12', 'ALPİMİLK SÜT', 'ALPİMİLK SÜT ÇİKOLATALI LEAF 180MLX27', '8692971410753', 180, 'ML', 27, 14.83, 18.5],
+  ['04105-13', 'ALPİMİLK SÜT', 'ALPİMİLK SÜT AROMALI ÇİKOLATALI 180ML6X4', '8692971024752', 1080, 'ML', 4, 88.96, 110],
+  // İÇİMİNO AROMALI SÜT
+  ['04788-02', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI MUZ 180ML x27', '8692971478821', 180, 'ML', 27, 12.79, 16],
+  ['04790-07', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI MUZ LEAF 180MLX27', '8692971478821', 180, 'ML', 27, 12.79, 16],
+  ['04788-01', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI ÇİLEKLİ 180ML x27', '8692971478814', 180, 'ML', 27, 12.79, 16],
+  ['04790-06', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI ÇİL.LEAF 180MLX27', '8692971478814', 180, 'ML', 27, 12.79, 16],
+  ['04787-09', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI ÇİKOLATALI 180ML x27', '8692971478791', 180, 'ML', 27, 12.79, 16],
+  ['04790-00', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI ÇİKO.LEAF 180MLX27', '8692971478791', 180, 'ML', 27, 12.79, 16],
+  ['04788-05', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI MUZ 180ML 6x4', '8692971478852', 1080, 'ML', 4, 76.72, 95],
+  ['04788-04', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI ÇİLEKLİ 180ML 6x4', '8692971478845', 1080, 'ML', 4, 76.72, 95],
+  ['04788-03', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT AROMALI ÇİKOLATALI 180ML 6x4', '8692971478838', 1080, 'ML', 4, 76.72, 95],
+  ['04788-00', 'İÇİMİNO AROMALI SÜT', 'İÇİMİNO SÜT ARO. L.SUZ KAKAOLU 180 MLX27', '8692971478807', 180, 'ML', 27, 14.44, 18],
+  // KAHVE İÇECEĞİ
+  ['04343-00', 'KAHVE İÇECEĞİ', 'ICE BREAK MOCHA 375 ML', '8692971434308', 375, 'ML', 6, 50.34, 62.5],
+  ['04345-04', 'KAHVE İÇECEĞİ', 'ICE BREAK LATTE 375 ML', '8692971434544', 375, 'ML', 6, 50.34, 62.5],
+  ['04361-08', 'KAHVE İÇECEĞİ', 'ICE BREAK ŞEKERSİZ LATTE 375 ML', '8692971436180', 375, 'ML', 6, 50.34, 62.5],
+  ['04357-09', 'KAHVE İÇECEĞİ', 'ICE BREAK VANİLYALI LATTE 375 ML', '8692971435794', 375, 'ML', 6, 50.34, 62.5],
+  ['04360-01', 'KAHVE İÇECEĞİ', 'ICE BREAK TOFFEE NUT LATTE 375 ML', '8692971436012', 375, 'ML', 6, 50.34, 62.5],
+  ['04362-07', 'KAHVE İÇECEĞİ', 'ICE BREAK PROTEİN LATTE 375 ML', '8692971436272', 375, 'ML', 6, 58.75, 72.5],
+  // PASTÖRİZE SÜT
+  ['04121-08', 'PASTÖRİZE SÜT', 'İÇİM PASTÖRİZE SÜT CAM ŞİŞE 1LT x12', '8692971412184', 1000, 'ML', 12, 88.06, 109],
+  ['04121-01', 'PASTÖRİZE SÜT', 'İÇİM PASTÖRİZE SÜT TAM YAĞLI 1LT x6', '8692971412115', 1000, 'ML', 6, 73.32, 90],
+  ['04122-06', 'PASTÖRİZE SÜT', 'İÇİM PASTÖRİZE SÜT Y.Y PET ÇİLEKLİ 1LTX6', '8692971412269', 1000, 'ML', 6, 77.31, 95],
+  ['04121-02', 'PASTÖRİZE SÜT', 'İÇİM PASTÖRİZE SÜT ÇİKOLATALI 1LT x6', '8692971412122', 1000, 'ML', 6, 77.31, 95],
+  // PROBİYOTİK İÇECEK
+  ['04291-08', 'PROBİYOTİK İÇECEK', 'İÇİM PROBİYOTİK İÇECEK SADE 250MLX6', '8692971429182', 250, 'ML', 6, 44.12, 55],
+  ['04295-05', 'PROBİYOTİK İÇECEK', 'İÇİM PROB.İÇ. K.MÜRVER&Y.MERSİNİ 250MLX6', '8692971429557', 250, 'ML', 6, 44.12, 55],
+  ['04295-04', 'PROBİYOTİK İÇECEK', 'İÇİM PROB. İÇ. AHUDUDU&HİBİSKUS 250MLX6', '8692971429540', 250, 'ML', 6, 44.12, 55],
+  // MILKSHAKE
+  ['04207-08', 'MILKSHAKE', 'İÇİM MILKSHAKE ÇİLEKLİ 190MLX6', '8692971420783', 190, 'ML', 6, 38.14, 47.5],
+  // KEFİR
+  ['04295-06', 'KEFİR', 'İÇİM KEFİR SADE 250MLX6', '8692971429564', 250, 'ML', 6, 36, 45],
+  ['04295-08', 'KEFİR', 'İÇİM KEFİR ÇİLEK 250MLX6', '8692971429588', 250, 'ML', 6, 36, 45],
+  ['04295-09', 'KEFİR', 'İÇİM KEFİR ORMAN MEYVELİ 250MLX6', '8692971429595', 250, 'ML', 6, 36, 45],
+  ['04295-07', 'KEFİR', 'İÇİM KEFİR ŞEFTALİLİ ANANAS 250MLX6', '8692971429571', 250, 'ML', 6, 36, 45],
+  ['04296-02', 'KEFİR', 'İÇİM KEFİR ARONYA KARADUT 250MLX6', '8692971429625', 250, 'ML', 6, 36, 45],
+  ['04295-00', 'KEFİR', 'İÇİM KEFİR MANGO PORTAKAL 250MLX6', '8692971429502', 250, 'ML', 6, 36, 45],
+  ['04292-01', 'KEFİR', 'İÇİM KEFİR SADE 1LTx6', '8690504429210', 1000, 'ML', 6, 79.18, 99],
+  ['04295-01', 'KEFİR', 'İÇİM KEFİR ÇİLEKLİ 1LTx6', '8692971429519', 1000, 'ML', 6, 91.99, 115],
+  ['04294-01', 'KEFİR', 'İÇİM KEFİR ORMAN MEYVELİ 1LTx6', '8692971429410', 1000, 'ML', 6, 91.99, 115],
+  ['04292-03', 'KEFİR', 'İÇİM RAHAT LAKTOZSUZ KEFİR 1LTx6', '8692971429236', 1000, 'ML', 6, 86.03, 107.5],
+  // BEYAZ PEYNİR
+  ['04333-04', 'BEYAZ PEYNİR', 'İÇİM BEYAZ PEYNİR 500 GRx12', '8690504433347', 500, 'GR', 12, 137.36, 165],
+  ['04351-04', 'BEYAZ PEYNİR', 'İÇİM BEYAZ PEYNİR 900 GRx6', '8692971435190', 900, 'GR', 6, 245.64, 295],
+  // SÜZME PEYNİR
+  ['04337-06', 'SÜZME PEYNİR', 'İÇİM SÜZME BEYAZ PEYNİR 250 GRx12', '8692971433554', 250, 'GR', 12, 66.07, 82.5],
+  ['04335-06', 'SÜZME PEYNİR', 'İÇİM SÜZME BEYAZ PEYNİR 500 GRx12', '8692971433561', 500, 'GR', 12, 120.85, 145],
+  ['04341-09', 'SÜZME PEYNİR', 'İÇİM SÜZME PEYNİR YUMUŞAK 500 GRx12', '8692971434193', 500, 'GR', 12, 115.12, 139],
+  ['04335-07', 'SÜZME PEYNİR', 'İÇİM SÜZME BEYAZ PEYNİR 750 GRx6', '8692971433578', 750, 'GR', 6, 177.07, 215],
+  ['04342-06', 'SÜZME PEYNİR', 'İÇİM SÜZME BEYAZ PEYNİR 900 GRx6', '8692971434261', 900, 'GR', 6, 212.1, 255],
+  ['04338-06', 'SÜZME PEYNİR', 'İÇİM SÜZME PEYNİR YUMUŞAK 900 GRx6', '8692971433868', 900, 'GR', 6, 202.53, 245],
+  // KAŞAR PEYNİRİ
+  ['04313-04', 'KAŞAR PEYNİRİ', 'İÇİM KAŞAR PEYNİRİ 200 GRx20', '8692971031347', 200, 'GR', 20, 101.91, 127.5],
+  ['04329-03', 'KAŞAR PEYNİRİ', 'İÇİM TOST PEYNİRİ 400 GRx12', '8692971432939', 400, 'GR', 12, 170.78, 205],
+  ['04322-01', 'KAŞAR PEYNİRİ', 'IÇIM KASAR PEYNIRI 400 GRx12', '8690504432227', 400, 'GR', 12, 186.93, 225],
+  ['04329-02', 'KAŞAR PEYNİRİ', 'İÇİM TOST PEYNİRİ 600 GRx12', '8692971432922', 600, 'GR', 12, 229.18, 275],
+  ['04332-04', 'KAŞAR PEYNİRİ', 'İÇİM KAŞAR PEYNİRİ 600 GRx12', '8692971433264', 600, 'GR', 12, 269.98, 325],
+  ['04322-00', 'KAŞAR PEYNİRİ', 'İÇİM KAŞAR PEYNİRİ 1000 GRx6', '8690504024606', 1000, 'GR', 6, 435.66, null],
+  ['04313-09', 'KAŞAR PEYNİRİ', 'İÇİM KAŞAR PEYNİRİ 2000 GRx6', '8692971031330', 2000, 'GR', 6, 824.88, null],
+  ['04339-06', 'KAŞAR PEYNİRİ', 'İÇİM TOST PEYNİRİ 2000 GRx6', '8692971433967', 2000, 'GR', 6, 723.99, null],
+  ['04337-00', 'KAŞAR PEYNİRİ', 'İÇİM TOST-SANDVİÇ PEYNİRİ 2KGx6', '8692971433707', 2000, 'GR', 6, 704.33, null],
+  ['04357-11', 'KAŞAR PEYNİRİ', 'İÇİM TOST-SANDVİÇ PEYNİRİ DİLİMLİ 60GX10', '8692971435701', 60, 'GR', 10, 33.56, 42.5],
+  ['04457-01', 'KAŞAR PEYNİRİ', 'İÇİM TOST PEYNİR DİLİMLİ Y.YAĞLI 200GX8', '8692971445717', 200, 'GR', 8, 93.75, 117.5],
+  ['04362-06', 'KAŞAR PEYNİRİ', 'İÇİM TOST PEYNİR DİLİMLİ 350GX9', '8692971436265', 350, 'GR', 9, 159.08, 197.5],
+  ['04357-03', 'KAŞAR PEYNİRİ', 'İÇİM DİLİMLİ TOST PEYNİRİ 500 GRx8', '8692971435732', 500, 'GR', 8, 226.32, 282.5],
+  ['04457-02', 'KAŞAR PEYNİRİ', 'İÇİM TOST PEYNİRİ DİLİMLİ Y.Y 1500 GRx6', '8692971445724', 1500, 'GR', 6, 606.75, null],
+  ['04362-05', 'KAŞAR PEYNİRİ', 'İÇİM BURGER PEYNİRİ DİLİMLİ 60GRX10', '8692971436258', 60, 'GR', 10, 39.52, 49],
+  ['04349-07', 'KAŞAR PEYNİRİ', 'İÇİM DİLİMLİ BURGER PEYNİRİ 200 GRx12', '8692971434971', 200, 'GR', 12, 103.61, 129],
+  ['04339-08', 'KAŞAR PEYNİRİ', 'İÇİM BURGER PEYNİRİ DİLİMLİ 1500 GRx6', '8692971433981', 1500, 'GR', 6, 735.02, null],
+  // PRESIDENT
+  ['04302-05', 'PRESIDENT', 'PRESIDENT KAŞAR PEYNİRİ 400 GRx8', '8692971430256', 400, 'GR', 8, 186.94, 225],
+  ['04302-06', 'PRESIDENT', 'PRESIDENT KAŞAR PEYNİRİ 600 GRx6', '8692971430263', 600, 'GR', 6, 269.98, 325],
+  ['04332-00', 'PRESIDENT', 'PRESIDENT BLOK MOZZARELLA 600 GRx6', '8692971433202', 600, 'GR', 6, 269.98, 325],
+  ['04349-09', 'PRESIDENT', 'PRESIDENT CHEDDAR PEYNİRİ 220 GRx6', '8692971434988', 220, 'GR', 6, 195.95, 245],
+  ['04349-02', 'PRESIDENT', 'PRESIDENT GOUDA PEYNİRİ 220 GRx6', '8692971433653', 220, 'GR', 6, 195.95, 245],
+  ['04350-01', 'PRESIDENT', 'PRESIDENT RED CHEDDAR 220 GRx6', '8692971435015', 220, 'GR', 6, 195.95, 245],
+  ['04360-00', 'PRESIDENT', 'PRESIDENT MARBLE CHEDDAR 220 GRx6', '8692971436005', 220, 'GR', 6, 195.95, 245],
+  ['04371-09', 'PRESIDENT', 'PRESIDENT SAGANAKI PEYNİRİ 220GRX6', '8692971437194', 220, 'GR', 6, 160.12, 200],
+  ['04340-05', 'PRESIDENT', 'PRESIDENT RENDE MOZZARELLA 200 GRx8', '8692971434056', 200, 'GR', 8, 123.7, 155],
+  ['04346-06', 'PRESIDENT', 'PRESIDENT ÜÇGEN PEYNİR CHEDDARLI 100 GRx24', '8692971434667', 100, 'GR', 24, 38.69, 47.5],
+  ['04318-01', 'PRESIDENT', 'PRESIDENT KREM PEYNİR CHEDDARLI 270 GRx8', '8692971431819', 270, 'GR', 8, 106.1, 132.5],
+  ['04320-00', 'PRESIDENT', 'PRESIDENT LABNE 2.750 GRx1', '8692971432007', 2750, 'GR', 1, 593.69, null],
+  // KREM PEYNİR / MİNİ PEYNİR / TAZE BEYAZ PEYNİR
+  ['04318-00', 'KREM PEYNİR', 'İÇİM KREM PEYNİR 180 GRx12', '8692971431840', 180, 'GR', 12, 52.58, 65],
+  ['04318-07', 'KREM PEYNİR', 'İÇİM KREM PEYNİR 300 GRx8', '8690504431831', 300, 'GR', 8, 84.58, 105],
+  ['04305-08', 'MİNİ PEYNİR', 'İÇİM MİNİ PEYNİR TANELERİ 180 GRx6', '8692971430584', 180, 'GR', 6, 102.86, 129],
+  ['04320-02', 'TAZE BEYAZ PEYNİR', 'İÇİM TAZE PEYNİR 20 GRx144', '8692971431284', 20, 'GR', 144, 6.15, null],
+  ['04317-03', 'TAZE BEYAZ PEYNİR', 'İÇİM TAZE PEYNİR 180 GRx12', '8692971431277', 180, 'GR', 12, 65.65, 82.5],
+  ['04315-08', 'TAZE BEYAZ PEYNİR', 'İÇİM TAZE PEYNİR 2750 GRx1', '8692971431581', 2750, 'GR', 1, 818.49, null],
+  // ÜÇGEN PEYNİR
+  ['04350-02', 'ÜÇGEN PEYNİR', 'İÇİM ÜÇGEN PEYNİR Y. YAĞLI 100 GRx24', '8692971435022', 100, 'GR', 24, 36.01, 45],
+  ['04350-05', 'ÜÇGEN PEYNİR', 'İÇİM ÜÇGEN PEYNİR Y. YAĞLI 200 GRx12', '8692971435053', 200, 'GR', 12, 70.12, 85],
+  ['04352-06', 'ÜÇGEN PEYNİR', 'İÇİM ÜÇGEN PEYNİR Y. YAĞLI 300 GRx9', '8692971435268', 300, 'GR', 9, 104.07, 125],
+  // LABNE
+  ['04348-00', 'LABNE', 'İÇİM LABNE 20 GRx144', '8690504430438', 20, 'GR', 144, 5.86, null],
+  ['04310-00', 'LABNE', 'İÇİM LAKTOZSUZ LABNE 180 GRx8', '8692971431000', 180, 'GR', 8, 51.96, 65],
+  ['04310-07', 'LABNE', 'İÇİM KEKİKLİ-ZEYTİNLİ LABNE 180 GRx8', '8692971431079', 180, 'GR', 8, 51.96, 65],
+  ['04307-07', 'LABNE', 'İÇİM PESTO LABNE 180 GRx8', '8692971430775', 180, 'GR', 8, 51.96, 65],
+  ['04308-05', 'LABNE', 'İÇİM LABNE 180 GRx12', '8692971430898', 180, 'GR', 12, 51.96, 65],
+  ['04344-00', 'LABNE', 'İÇİM LABNE 400 GRx6', '8692971434407', 400, 'GR', 6, 105.55, 129.5],
+  ['04344-04', 'LABNE', 'İÇİM LABNE PEYNİR 3X180GRX4', '8692971434445', 540, 'GR', 4, 148.91, 185],
+  ['04349-03', 'LABNE', 'İÇİM LABNE 700 GRx6', '8692971434865', 700, 'GR', 6, 167.27, 205],
+  ['04317-00', 'LABNE', 'İÇİM LABNE 2750 GRx1', '8692971431703', 2750, 'GR', 1, 664.46, null],
+  // KAYMAK
+  ['04405-05', 'KAYMAK', 'İÇİM KAYMAK 180GRx9', '8692971440354', 180, 'GR', 9, 119.78, 150],
+  ['04405-08', 'KAYMAK', 'İÇİM RULO KAYMAK 150 GR', '8692971440583', 150, 'GR', 8, 117.92, 147.5],
+  ['04405-00', 'KAYMAK', 'İÇİM RULO KAYMAK 1500 GR', '8692971440507', 1500, 'GR', 1, 992.54, null],
+  // SIVI KREMA
+  ['04415-00', 'SIVI KREMA', 'İÇİM ŞEF KREMA 200MLx27', '8690504441502', 200, 'ML', 27, 63.78, 80],
+  ['04415-07', 'SIVI KREMA', 'PRESIDENT KREMA 200MLx27', '8692971441573', 200, 'ML', 27, 63.78, 80],
+  ['04415-03', 'SIVI KREMA', 'İÇİM ŞEF KREMA YARIM YAĞLI 200ML x27', '8692971441535', 200, 'ML', 27, 43.83, 55],
+  ['04416-04', 'SIVI KREMA', 'İÇİM ŞEF KREMA PEYNİRLİ 200 MLX27', '8692971441641', 200, 'ML', 27, 43.83, 55],
+  ['04416-08', 'SIVI KREMA', 'İÇİM ŞEF KREMA MANTARLI 200 MLX27', '8692971441689', 200, 'ML', 27, 43.83, 55],
+  ['04417-04', 'SIVI KREMA', 'İÇİM ŞEF KREMA PESTOLU 200 MLX27', '8692971441740', 200, 'ML', 27, 43.83, 55],
+  ['04415-02', 'SIVI KREMA', 'İÇİM ŞEF KREMA 1LTx12', '8692971441528', 1000, 'ML', 12, 304.41, null],
+  ['04415-08', 'SIVI KREMA', 'PRESIDENT KREMA 1LTX12', '8692971441580', 1000, 'ML', 12, 287.18, null],
+  ['04417-02', 'SIVI KREMA', 'PRESIDENT KREMA %27 Y. 1LTX12', '8692971441726', 1000, 'ML', 12, 311.36, null],
+  ['04416-01', 'SIVI KREMA', 'İÇİM ŞEF YEMEKLİK KREMA 1000GRX12', '8692971441610', 1000, 'ML', 12, 195.84, null],
+  ['04417-05', 'SIVI KREMA', 'PRESIDENT EKŞİ KREMA 285GRX8', '8692971441757', 285, 'GR', 8, 89.73, 112.5],
+  // TEREYAĞ
+  ['04402-08', 'TEREYAĞ', 'İÇİM TEREYAĞ 9 GRx144', '8692971440217', 9, 'GR', 144, 7.66, null],
+  ['04401-08', 'TEREYAĞ', 'İÇİM TEREYAĞ 10 GRx144', '8690504440246', 10, 'GR', 144, 8.21, null],
+  ['04401-03', 'TEREYAĞ', 'İÇİM TEREYAĞ 200 GRx8', '8690504024668', 200, 'GR', 8, 129.5, 160],
+  ['04409-08', 'TEREYAĞ', 'İÇİM TEREYAĞ YAYIK 225 GRx8', '8692971440989', 225, 'GR', 8, 153.39, 190],
+  ['04409-09', 'TEREYAĞ', 'İÇİM TEREYAĞ YAYIK 450 GRx6', '8692971440996', 450, 'GR', 6, 294.77, 365],
+  ['04404-06', 'TEREYAĞ', 'İÇİM TEREYAĞ PAKET 500 GRx6', '8692971024684', 500, 'GR', 6, 330.16, 399],
+  ['04405-01', 'TEREYAĞ', 'İÇİM TEREYAĞ 750 GRx6', '8692971440514', 750, 'GR', 6, 489.18, 590],
+  ['04404-02', 'TEREYAĞ', 'İÇİM TEREYAĞ GELENEKSEL 400 GRx6', '8692971440422', 400, 'GR', 6, 305.08, 375],
+  ['04403-08', 'TEREYAĞ', 'İÇİM TEREYAĞ 1000 GRx6', '8690504024651', 1000, 'GR', 6, 652.27, 785],
+  ['04403-04', 'TEREYAĞ', 'İÇİM TEREYAĞ 5000 GRx1', '8692971440347', 5000, 'GR', 1, 3197.39, null],
+  ['04401-07', 'TEREYAĞ', 'PRESIDENT TEREYAĞ 200GRX8', '8692971440170', 200, 'GR', 8, 129.51, 160],
+  ['04405-09', 'TEREYAĞ', 'PRESIDENT TUZLU TEREYAĞ 200GRX8', '8692971440590', 200, 'GR', 8, 129.51, 160],
+  // BÜYÜME KÜPÜ
+  ['04789-05', 'BÜYÜME KÜPÜ', 'İÇİMİNO BÜY. KÜPÜ BEBE BİSKÜVİ 40 GR 6X8', '8692971478395', 240, 'GR', 8, 32.7, 42],
+  ['04789-06', 'BÜYÜME KÜPÜ', 'İÇİMİNO BÜY. KÜPÜ ÇİLEKLİ 40 GR 6X8', '8692971478227', 240, 'GR', 8, 32.7, 42],
+  ['04789-07', 'BÜYÜME KÜPÜ', 'İÇİMİNO BÜY. KÜPÜ ORMAN MEYVELİ 40 GR 6X8', '8692971478210', 240, 'GR', 8, 32.7, 42],
+  ['04789-08', 'BÜYÜME KÜPÜ', 'İÇİMİNO BÜY. KÜPÜ KAYISI&ELMA 40 GR 6X8', '8692971478241', 240, 'GR', 8, 32.7, 42],
+  ['04789-09', 'BÜYÜME KÜPÜ', 'İÇİMİNO BÜY. KÜPÜ MUZ 40 GR 6X8', '8692971478371', 240, 'GR', 8, 32.7, 42],
+  // PUDİNG
+  ['04740-06', 'PUDİNG', 'DOLCİA PUDİNG ÇİKOLATALI 60GR 4x6', '8692971473796', 60, 'GR', 6, 32.01, 40],
+  ['04740-07', 'PUDİNG', 'DOLCİA PUDİNG MUZLU 60GR 4x6', '8692971473819', 60, 'GR', 6, 32.01, 40],
+  ['04740-08', 'PUDİNG', 'DOLCİA PUDİNG ÇİLEKLİ 60GR 4x6', '8692971473826', 60, 'GR', 6, 32.01, 40],
+  ['04740-09', 'PUDİNG', 'DOLCİA PUDİNG ÇİLEKLİ 100GR 4X6', '8692971473499', 100, 'GR', 6, 56.69, 70],
+  ['04739-08', 'PUDİNG', 'DOLCİA PUDİNG ÇİKOLATALI 100 GR 4X6', '8692971473369', 100, 'GR', 6, 56.69, 70],
+  ['04740-01', 'PUDİNG', 'DOLCİA PUDİNG MUZLU 100 GR 4X6', '8690504473138', 100, 'GR', 6, 56.69, 70],
+  // FİT PUDİNG
+  ['04735-09', 'FİT PUDİNG', 'İÇİM FİT PUDİNG KAKAOLU 120 G 4X6', '8692971473598', 120, 'GR', 6, 135.28, 167.5],
+  // TETRA PUDİNG
+  ['04786-00', 'TETRA PUDİNG', 'İÇİM İÇİMİNO MUZLU TETRA PUDİNG 200 GRx27', '8690504024217', 200, 'ML', 27, 18.01, 22.5],
+  ['04786-01', 'TETRA PUDİNG', 'İÇİM İÇİMİNO ÇİLEKLİ TETRA PUDİNG 200 GRx27', '8690504024224', 200, 'ML', 27, 18.01, 22.5],
+  ['04786-02', 'TETRA PUDİNG', 'İÇİM İÇİMİNO ÇİKOLATALI TETRA PUDİNG 200 GRx27', '8692971459011', 200, 'ML', 27, 18.01, 22.5],
+  // ALPİMİLK PUDİNG
+  ['04639-11', 'ALPİMİLK PUDİNG', 'ALPİMİLK PUDİNG ÇİKOLATALI 100GR 4X6', '8690504463931', 100, 'GR', 24, 15.37, 19],
+  // KETÇAP&MAYONEZ
+  ['04828-05', 'KETÇAP&MAYONEZ', 'MASTERINI KETÇAP 525GRX12', '8692971482859', 525, 'GR', 12, 54.91, 67.5],
+  ['04825-03', 'KETÇAP&MAYONEZ', 'MASTERINI KETÇAP 9KG', '8692971482590', 9000, 'GR', 1, 596.41, null],
+  ['04828-04', 'KETÇAP&MAYONEZ', 'MASTERINI MAYONEZ 470GRX12', '8692971482842', 470, 'GR', 12, 88.11, 110],
+  ['04825-02', 'KETÇAP&MAYONEZ', 'MASTERINI MAYONEZ 8KG', '8692971482514', 8000, 'GR', 1, 662.01, null],
+  // BİTKİSEL KREMA
+  ['04827-00', 'BİTKİSEL KREMA', 'MASTERINI BİTKİSEL YAĞLI KREMSOS 1LTX12', '8692971482613', 1000, 'ML', 12, 178.36, null],
+  ['04828-00', 'BİTKİSEL KREMA', 'MASTERINI BİTKİSEL YAĞLI KREMSOS %20 Y. 200MLX27', '8692971482804', 200, 'ML', 27, 23.84, 29.5],
+  ['04828-03', 'BİTKİSEL KREMA', 'MASTERINI BİTKİSEL YAĞLI KREMSOS %20 Y. 1LTX12', '8692971482835', 1000, 'ML', 12, 97.45, null],
+  ['04827-01', 'BİTKİSEL KREMA', 'MASTERINI BİTKİSEL KREM ŞANTİ 1LTx12', '8692971482620', 1000, 'ML', 12, 145.08, null],
+  // PİKNİK
+  ['04827-08', 'PİKNİK', 'MASTERINI REÇEL ÇİLEK 20GRX100', '8692971482668', 20, 'GR', 100, 3.43, null],
+  ['04827-07', 'PİKNİK', 'MASTERINI REÇEL VİŞNE 20GRX100', '8692971482743', 20, 'GR', 100, 3.96, null],
+  ['04828-01', 'PİKNİK', 'MASTERINI BAL 20GRX100', '8692971482736', 20, 'GR', 100, 7.28, null],
+  // NAMET 7 / 24
+  ['04991-30', 'NAMET 7 / 24', 'NAMET 7 / 24 HİNDİ SALAM 60GRX18', '8697471721026', 60, 'GR', 18, 27.37, 34],
+  ['04991-41', 'NAMET 7 / 24', 'NAMET 7/24 HINDI SALAM FISTIKLI 50 GR', '8697471720005', 50, 'GR', 18, 27.37, 34],
+  ['04999-10', 'NAMET 7 / 24', 'NAMET 7/24 HİNDİ FÜME 60GRx18', '8697471724379', 60, 'GR', 18, 37.38, 45],
+  ['04993-71', 'NAMET 7 / 24', 'NAMET 7/24 DANA SALAM 50GRx18', '8697471727493', 50, 'GR', 18, 42.53, 51.5],
+  ['04991-43', 'NAMET 7 / 24', 'NAMET JAMBON DANA 50GRX12', '8697471720036', 50, 'GR', 12, 55.74, 67.5],
+  ['04991-32', 'NAMET 7 / 24', 'NAMET 7/24 PİLİÇ FÜME 50GRX18', '8697471729787', 50, 'GR', 18, 25.87, 32.5],
+  ['04990-17', 'NAMET 7 / 24', 'NAMET 7/24 BİR TAVALIK SUCUK 80 GR', '8697471724256', 80, 'GR', 18, 73.32, 89],
+  ['04993-72', 'NAMET 7 / 24', 'NAMET 7/24 HİNDİ SOSİS 140GRx10', '8697471720180', 140, 'GR', 10, 46.74, 56],
+  // NAMET SUCUK
+  ['04990-25', 'NAMET SUCUK', 'NAMET SUCUK DANA KANGAL 1KG', '2818752', 1000, 'GR', 1, 796.1, 960],
+  ['04990-26', 'NAMET SUCUK', 'NAMET SUCUK DANA ACILI KANGAL 1KG', '2818753', 1000, 'GR', 1, 796.1, 960],
+  ['04990-27', 'NAMET SUCUK', 'NAMET SUCUK DANA PARMAK BLOK 1KG', '2818754', 1000, 'GR', 1, 796.1, 960],
+  ['04990-98', 'NAMET SUCUK', 'NAMET SUCUK DANA KALIN KANGAL 1KG', '2818752', 1000, 'GR', 1, 796.1, 960],
+  ['04992-02', 'NAMET SUCUK', 'NAMET SUCUK DANA FERMENTE KANGAL 1KG', '2801264', 1000, 'GR', 1, 933.63, 1125],
+  ['04992-01', 'NAMET SUCUK', 'NAMET DANA FERMENTE PARMAK SUCUK 1KG', '2801257', 1000, 'GR', 1, 933.63, 1125],
+  ['04992-03', 'NAMET SUCUK', 'NAMET DANA FERMENTE SUCUK ACILI KANGAL 1KG', '2801287', 1000, 'GR', 1, 933.63, 1125],
+  ['04993-97', 'NAMET SUCUK', 'NAMET SUCUK DANA ISIL İŞLEM 200GRx12', '8697471720555', 200, 'GR', 12, 170.2, 205],
+  ['04994-11', 'NAMET SUCUK', 'NAMET SUCUK DANA KANGAL 200GR 2x6', '8697471720890', 400, 'GR', 6, 340.39, 410],
+  ['04993-40', 'NAMET SUCUK', 'SOFRAM PİLİÇ DİL.IS.İŞ.G. SUCUK 200GRX12', '8697471724218', 200, 'GR', 12, 77.55, 95],
+  ['04999-87', 'NAMET SUCUK', 'NAMET SUCUK DANA FERMENTE 200GRx12', '8697471729053', 200, 'GR', 12, 173.62, 210],
+  ['04999-50', 'NAMET SUCUK', 'NAMET SUCUK SOFRAM KANGAL 220GRx12', '8697471720586', 220, 'GR', 12, 79.74, 96],
+  ['04994-13', 'NAMET SUCUK', 'NAMET SUCUK SOFRAM PİLİÇ BATON 300GRX12', '8697471724980', 300, 'GR', 12, 103.55, 126],
+  ['04991-11', 'NAMET SUCUK', 'NAMET SUCUK PİLİÇ BISTRO BATON 500GRx20', '8697471720753', 500, 'GR', 20, 177.1, null],
+  ['04999-94', 'NAMET SUCUK', 'NAMET SUCUK PİLİÇ BISTRO DİLİML 500GRx20', '8697471724843', 500, 'GR', 20, 189.71, null],
+  ['04999-95', 'NAMET SUCUK', 'NAMET SUCUK DANA BISTRO BATON 500GRx20', '8697471723860', 500, 'GR', 20, 410.15, null],
+  ['04999-93', 'NAMET SUCUK', 'NAMET SUCUK DANA DİLİMLİ 500GRx8', '8697471723099', 500, 'GR', 8, 447.23, null],
+  ['04991-35', 'NAMET SUCUK', 'NAMET SUCUK DANA ISIL İŞLEM 300GRx10', '8697471724560', 300, 'GR', 10, 273.95, 330],
+  // NAMET SOSİS
+  ['04993-69', 'NAMET SOSİS', 'NAMET SOSİS DANA KOKTEYL 200GRx12', '8697471720203', 200, 'GR', 12, 133.95, 164.5],
+  ['04991-39', 'NAMET SOSİS', 'NAMET SOSİS SOFRAM PİLİÇ KOK. 250GRx12', '8697471720609', 250, 'GR', 12, 61.13, 74.5],
+  ['04993-63', 'NAMET SOSİS', 'NAMET HİNDİ UZUN SOSİS 210 GRX10', '8697471722818', 210, 'GR', 10, 77.13, 93],
+  ['04993-62', 'NAMET SOSİS', 'NAMET HİNDİ UZUN SOSİS 420GRX8', '8697471722917', 420, 'GR', 8, 145.98, 179],
+  ['04993-61', 'NAMET SOSİS', 'NAMET DANA UZUN SOSİS 210GRX10', '8697471722856', 210, 'GR', 10, 156.47, 188.5],
+  // NAMET SALAM
+  ['04993-83', 'NAMET SALAM', 'NAMET SALAM DANA MACAR 150GRx8', '8692415400258', 150, 'GR', 8, 163.31, 197.5],
+  ['04999-51', 'NAMET SALAM', 'NAMET SALAM SOFRAM 600GRx15', '8697471720616', 600, 'GR', 15, 141.44, 170],
+  ['04990-44', 'NAMET SALAM', 'NAMET SALAM DANA BLOK MACAR 1KG', '2818865', 1000, 'GR', 1, 827.38, 995],
+  ['04990-45', 'NAMET SALAM', 'NAMET SALAM DANA BLOK FIS.MACAR 1KG', '2818866', 1000, 'GR', 1, 827.38, 995],
+  ['04990-46', 'NAMET SALAM', 'NAMET SALAM HİNDİ BLOK HİNDİ 1KG', '2818868', 1000, 'GR', 1, 473.72, 572],
+  ['04991-16', 'NAMET SALAM', 'NAMET SALAM SOFRAM 250GRx28', '8697471721262', 250, 'GR', 28, 68.59, 84],
+  // NAMET FÜME / JAMBON / KAVURMA / PASTIRMA / DÖNER / KÖFTE
+  ['04993-87', 'NAMET FÜME', 'NAMET FÜME DANA KABURGA 130GRx10', '8697471724102', 130, 'GR', 10, 310.69, 375],
+  ['04999-11', 'NAMET FÜME', 'NAMET FÜME PİLİÇ 150GRx10', '8697471729244', 150, 'GR', 10, 63.3, 77.5],
+  ['04993-75', 'NAMET JAMBON', 'NAMET JAMBON DANA 110GRX8', '8697471723426', 110, 'GR', 8, 122.72, 147.5],
+  ['04993-96', 'NAMET JAMBON', 'NAMET JAMBON HİNDİ 130GRx10', '8692415400692', 130, 'GR', 10, 79.11, 95],
+  ['04993-89', 'NAMET JAMBON', 'NAMET JAMBON PİLİÇ 150GRx8', '8692415400173', 150, 'GR', 8, 72.32, 87],
+  ['04991-40', 'NAMET KAVURMA', 'NAMET KAVURMA DANA 80GRx33', '8697471720012', 80, 'GR', 33, 170.19, 205],
+  ['04991-24', 'NAMET KAVURMA', 'NAMET KAVURMA DANA 150GRx12', '8697471729947', 150, 'GR', 12, 318.55, 385],
+  ['04990-77', 'NAMET KAVURMA', 'NAMET KAVURMA DANA BLOK 1KG', '2818804', 1000, 'GR', 1, 1708.8, 2050],
+  ['04993-64', 'NAMET PASTIRMA', 'NAMET PASTIRMA DANA SEÇME 100GRx10', '8697471725383', 100, 'GR', 10, 250.52, 305],
+  ['04993-98', 'NAMET PASTIRMA', 'NAMET PASTIRMA DANA ÇEMENSİZ 110GRX10', '8697471721514', 110, 'GR', 10, 366.33, 440],
+  ['04993-76', 'NAMET PASTIRMA', 'NAMET PASTIRMA DANA DİLİMLİ 500GRx8', '8697471721118', 500, 'GR', 8, 1031.41, 1250],
+  ['04999-52', 'NAMET DÖNER', 'NAMET DÖNER HAZIR 200GRx10', '8697471724447', 200, 'GR', 10, 176.71, 215],
+  ['04999-89', 'NAMET KÖFTE', 'NAMET PARMAK KÖFTE 200GRX8', '8697471726960', 200, 'GR', 8, 145.55, 175],
+];
+
+function brandForName(name: string): string {
+  const prefixes: [string, string][] = [
+    ['İÇİMİNO', 'İçimino'],
+    ['İÇİM', 'İçim'],
+    ['IÇIM', 'İçim'],
+    ['ICE BREAK', 'Ice Break'],
+    ['PRESIDENT', 'President'],
+    ['ALPİMİLK', 'Alpimilk'],
+    ['DOLCİA', 'Dolcia'],
+    ['MASTERINI', 'Masterini'],
+    ['NAMET', 'Namet'],
+    ['SOFRAM', 'Sofram'],
+  ];
+  for (const [prefix, brand] of prefixes) {
+    if (name.startsWith(prefix)) return brand;
+  }
+  return name.split(/\s+/)[0] ?? '';
+}
+
+export function seedProducts(): Product[] {
+  const createdAt = daysAgo(60);
+  const updatedAt = daysAgo(0);
+  return CATALOG_ROWS.map(
+    ([code, category, name, barcode, , , , purchasePrice, salePrice]) => ({
+      id: `seher-${code.toLowerCase()}`,
+      name,
+      barcode,
+      brand: brandForName(name),
+      category,
+      unit: 'Adet',
+      purchasePrice: round2(purchasePrice),
+      salePrice:
+        salePrice !== null ? round2(salePrice) : suggestedSalePrice(purchasePrice),
+      stockQuantity: 0,
+      createdAt,
+      updatedAt,
+    }),
+  );
+}
 
 function hashString(input: string): number {
   let hash = 5381;
@@ -282,14 +413,6 @@ function mulberry32(seed: number) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-export function seedProducts(): Product[] {
-  return SEEDS.map(({ createdDaysAgo, updatedDaysAgo, ...rest }) => ({
-    ...rest,
-    createdAt: daysAgo(createdDaysAgo),
-    updatedAt: daysAgo(updatedDaysAgo),
-  }));
 }
 
 export function seedHistoryForProduct(product: Product): PriceHistoryEntry[] {

@@ -8,11 +8,13 @@ import {
   LayoutGrid,
   List,
   Plus,
+  RefreshCw,
   ScanBarcode,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
@@ -23,11 +25,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from '../../src/components/EmptyState';
+import { useCompetitorPricesByProduct } from '../../src/components/MarketPriceBadges';
 import { ProductGridCard, ProductListCard } from '../../src/components/ProductCard';
+import { useToast } from '../../src/components/Toast';
 import { Chip, CircleIconButton } from '../../src/components/primitives';
 import { ProductGridSkeleton, usePulse } from '../../src/components/Skeleton';
 import { SearchBar, SearchTrailingButton } from '../../src/components/SearchBar';
 import { ALL_FILTER, CATEGORIES } from '../../src/constants';
+import { marketPriceService } from '../../src/services/marketPriceService';
 import {
   filterProducts,
   getBrands,
@@ -51,7 +56,12 @@ export default function ProductsScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ q?: string; focus?: string; favorites?: string }>();
   const { products, hydrated, favoriteIds } = useStore();
+  const toast = useToast();
   const pulse = usePulse();
+  const [priceTick, setPriceTick] = useState(0);
+  const pricesByProduct = useCompetitorPricesByProduct(priceTick);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 
   const [query, setQuery] = useState(params.q ?? '');
   const [category, setCategory] = useState<string>(ALL_FILTER);
@@ -110,6 +120,35 @@ export default function ProductsScreen() {
   };
 
   const openProduct = (product: Product) => router.push(`/product/${product.id}`);
+
+  const handleBulkUpdatePrices = async () => {
+    if (bulkBusy || products.length === 0) return;
+    setBulkBusy(true);
+    setBulkProgress({ done: 0, total: products.length });
+    try {
+      const summary = await marketPriceService.fetchLiveMarketPricesForProducts(products, {
+        onProgress: (done, total) => setBulkProgress({ done, total }),
+      });
+      setPriceTick((tick) => tick + 1);
+      if (summary.updatedCount > 0) {
+        toast(
+          `${summary.updatedCount}/${summary.total} ürünün BİM, A101, Tarım Kredi ve Migros canlı fiyatları güncellendi`,
+          'success',
+        );
+      } else {
+        toast(
+          'Canlı fiyat eşleşmesi bulunamadı; kayıtlı fiyatlar gösteriliyor.',
+          'warning',
+        );
+      }
+    } catch (error) {
+      console.warn('Toplu fiyat güncelleme başarısız:', error);
+      toast('Fiyatlar güncellenemedi. Bağlantını kontrol edip tekrar dene.', 'error');
+    } finally {
+      setBulkBusy(false);
+      setBulkProgress(null);
+    }
+  };
 
   if (!hydrated) {
     return (
@@ -225,6 +264,29 @@ export default function ProductsScreen() {
           </Text>
         </Pressable>
 
+        <Pressable
+          onPress={() => void handleBulkUpdatePrices()}
+          disabled={bulkBusy || products.length === 0}
+          style={({ pressed }) => [
+            styles.bulkUpdateButton,
+            { opacity: bulkBusy || products.length === 0 ? 0.6 : pressed ? 0.9 : 1 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Tüm ürünlerin canlı market fiyatlarını güncelle"
+          accessibilityState={{ disabled: bulkBusy || products.length === 0, busy: bulkBusy }}
+        >
+          {bulkBusy ? (
+            <ActivityIndicator size="small" color={colors.primaryDark} />
+          ) : (
+            <RefreshCw size={15} color={colors.primaryDark} strokeWidth={2.3} />
+          )}
+          <Text style={styles.bulkUpdateText}>
+            {bulkBusy && bulkProgress
+              ? `Canlı fiyatlar çekiliyor… ${bulkProgress.done}/${bulkProgress.total}`
+              : 'Tüm Fiyatları Güncelle (BİM • A101 • TK • Migros)'}
+          </Text>
+        </Pressable>
+
         <View style={styles.viewRow}>
           <View style={styles.flex1}>
             <Text style={styles.resultText}>
@@ -310,11 +372,19 @@ export default function ProductsScreen() {
           renderItem={({ item }) =>
             viewMode === 'grid' ? (
               <View style={styles.gridItem}>
-                <ProductGridCard product={item} onPress={() => openProduct(item)} />
+                <ProductGridCard
+                  product={item}
+                  onPress={() => openProduct(item)}
+                  competitorPrices={pricesByProduct.get(item.id)}
+                />
               </View>
             ) : (
               <View style={styles.listItem}>
-                <ProductListCard product={item} onPress={() => openProduct(item)} />
+                <ProductListCard
+                  product={item}
+                  onPress={() => openProduct(item)}
+                  competitorPrices={pricesByProduct.get(item.id)}
+                />
               </View>
             )
           }
@@ -506,4 +576,18 @@ const styles = StyleSheet.create({
   favoritesChipActive: { backgroundColor: colors.danger, borderColor: colors.danger },
   favoritesChipText: { fontSize: 13, fontWeight: '700', color: colors.danger },
   favoritesChipTextActive: { color: colors.white },
+  bulkUpdateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingVertical: 10,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primaryTint,
+    backgroundColor: colors.primarySoft,
+  },
+  bulkUpdateText: { fontSize: 13, fontWeight: '800', color: colors.primaryDark },
 });

@@ -4,6 +4,7 @@ import {
   buildSeedState,
   ensureLocalStoreReady,
   loadCachedState,
+  markCatalogSeedCurrent,
   saveStoredState,
 } from '../store/persistence';
 import {
@@ -33,7 +34,6 @@ import { calcProfit, round2 } from '../utils/money';
 import { foldText, normalizeBarcode } from '../utils/text';
 import { apiClient } from './api/apiClient';
 import { endpoints } from './api/endpoints';
-import { getAuthSession } from './authStorage';
 import { categoryService } from './categoryService';
 
 interface StoreSettingsDto {
@@ -52,22 +52,9 @@ function isNotFound(error: unknown): boolean {
 }
 
 /**
- * Yazma işlemleri oturum ister (ekran metinleri de bunu söyler).
- * API modunda sunucu 401 dönerdi; iki modda da aynı sözleşme
- * için burada önden denetlenir, çağıranlar 401’de girişe yönlendirir.
- */
-async function assertAuthenticated(): Promise<void> {
-  const session = await getAuthSession().catch(() => null);
-  if (!session?.token) {
-    throw new ApiError(401, 'İşlem için giriş gerekli.');
-  }
-}
-
-/**
  * Ürün servisi — ekranlar veriye yalnızca buradan erişir.
- * Mock modda yerel SQLite (sqliteStorage) üzerinden çalışır;
- * API modunda ASP.NET Core Web API’yi çağırır. Ekranlar
- * iki modda da aynı sözleşmeyi kullanır.
+ * Yerel SQLite üzerinden çalışır; giriş kilidi yoktur,
+ * tüm işlemler oturum olmadan doğrudan çalışır.
  */
 export const productService = {
   mode: dataMode,
@@ -154,7 +141,6 @@ export const productService = {
   },
 
   async create(input: CreateProductDto): Promise<Product> {
-    await assertAuthenticated();
     const dto = withCategoryId(input);
     if (isApiMode) {
       return apiClient.post<ProductResponse>(endpoints.products(), dto);
@@ -186,7 +172,6 @@ export const productService = {
   },
 
   async update(id: string, patch: UpdateProductDto): Promise<Product> {
-    await assertAuthenticated();
     if (isApiMode) {
       const dto: UpdateProductDto = {
         ...patch,
@@ -244,7 +229,6 @@ export const productService = {
     updates: { id: string; purchasePrice?: number; salePrice?: number }[],
     note = 'Fiyat listesi içe aktarıldı',
   ): Promise<Product[]> {
-    await assertAuthenticated();
     if (updates.length === 0) return [];
     if (isApiMode) {
       const updated: Product[] = [];
@@ -263,7 +247,6 @@ export const productService = {
   },
 
   async delete(id: string): Promise<void> {
-    await assertAuthenticated();
     if (isApiMode) {
       await apiClient.delete(endpoints.productById(id));
       return;
@@ -288,7 +271,6 @@ export const productService = {
   async setMarketName(name: string): Promise<void> {
     const trimmed = name.trim();
     if (!trimmed) return;
-    await assertAuthenticated();
     if (isApiMode) {
       await apiClient.put<StoreSettingsDto>(endpoints.storeSettings(), {
         marketName: trimmed,
@@ -299,14 +281,14 @@ export const productService = {
     await sqliteSaveMarketName(trimmed);
   },
 
-  /** Demo verisini sıfırlar (yalnızca mock mod). */
+  /** Kataloğu SEHER GIDA başlangıç listesine sıfırlar (yalnızca mock mod). */
   async resetToSeed(): Promise<StoredState> {
-    await assertAuthenticated();
     if (isApiMode) {
       throw new Error('Sifirlama yalnizca yerel (mock) modda kullanilabilir.');
     }
     const seed = buildSeedState();
     await saveStoredState(seed);
+    await markCatalogSeedCurrent().catch(() => undefined);
     return seed;
   },
 };

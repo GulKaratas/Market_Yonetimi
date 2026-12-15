@@ -5,18 +5,16 @@ import {
   ChevronRight,
   Download,
   FileUp,
-  Globe,
   Info,
   LifeBuoy,
-  LogIn,
-  LogOut,
   Mail,
+  MapPin,
   Palette,
   RotateCcw,
   Server,
+  ShieldAlert,
   Store,
   Upload,
-  User,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
@@ -39,25 +37,36 @@ import { BackButton, SectionHeader, type IconComponent } from '../src/components
 import { useToast } from '../src/components/Toast';
 import { isMockMode } from '../src/config/environment';
 import { apiConfig } from '../src/services/api/apiConfig';
-import { saveAuthSession } from '../src/services/authStorage';
-import { authService, type AuthSession } from '../src/services/authService';
 import {
+  DEFAULT_LIVE_LOCATION,
   loadPreferences,
   savePreferences,
   type AppPreferences,
-  type LanguagePreference,
+  type LivePriceLocation,
   type NotificationPreferences,
   type ThemePreference,
 } from '../src/services/preferencesService';
 import {
   exportBackupToJson,
+  getBackupReminderState,
   pickBackupFile,
   type ValidatedBackup,
 } from '../src/services/storage/backupService';
-import { ApiError } from '../src/types/api';
 import { useStore } from '../src/store/StoreContext';
 import { colors, radius, shadowCard, spacing } from '../src/theme/theme';
 import { initialsOf } from '../src/utils/text';
+
+const CITY_PRESETS: { label: string; location: LivePriceLocation }[] = [
+  { label: 'İstanbul', location: { latitude: 41.0082, longitude: 28.9784, distance: 15 } },
+  { label: 'Ankara', location: { latitude: 39.9334, longitude: 32.8597, distance: 15 } },
+  { label: 'İzmir', location: { latitude: 38.4237, longitude: 27.1428, distance: 15 } },
+  { label: 'Bursa', location: { latitude: 40.195, longitude: 29.0601, distance: 15 } },
+  { label: 'Antalya', location: { latitude: 36.8841, longitude: 30.7056, distance: 15 } },
+];
+
+function parseCoordinate(text: string): number {
+  return Number(text.trim().replace(/\s/g, '').replace(',', '.'));
+}
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -69,14 +78,18 @@ export default function SettingsScreen() {
   const [backupBusy, setBackupBusy] = useState<'export' | 'restore' | null>(null);
   const [pendingBackup, setPendingBackup] = useState<ValidatedBackup | null>(null);
 
-  const [session, setSession] = useState<AuthSession | null>(null);
   const [prefs, setPrefs] = useState<AppPreferences | null>(null);
+  const [backupReminder, setBackupReminder] = useState(false);
   const [sheet, setSheet] = useState<
-    'notifications' | 'theme' | 'language' | 'about' | 'help' | 'profile' | null
+    'notifications' | 'theme' | 'about' | 'help' | 'profile' | null
   >(null);
   const [profileNameInput, setProfileNameInput] = useState('');
   const [profilePhoneInput, setProfilePhoneInput] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [latInput, setLatInput] = useState(String(DEFAULT_LIVE_LOCATION.latitude));
+  const [lonInput, setLonInput] = useState(String(DEFAULT_LIVE_LOCATION.longitude));
+  const [distanceInput, setDistanceInput] = useState(String(DEFAULT_LIVE_LOCATION.distance));
+  const [savingLocation, setSavingLocation] = useState(false);
   const [helpOpenIndex, setHelpOpenIndex] = useState<number | null>(0);
   const colorScheme = useColorScheme();
   const isDark =
@@ -87,13 +100,20 @@ export default function SettingsScreen() {
     setNameInput(marketName);
   }, [marketName]);
 
+  // Kayıtlı canlı fiyat konumu kutulara yansıtılır.
+  useEffect(() => {
+    if (!prefs) return;
+    setLatInput(String(prefs.livePrices.latitude));
+    setLonInput(String(prefs.livePrices.longitude));
+    setDistanceInput(String(prefs.livePrices.distance));
+  }, [prefs?.livePrices.latitude, prefs?.livePrices.longitude, prefs?.livePrices.distance]);
+
   useFocusEffect(
     useCallback(() => {
       let alive = true;
-      authService
-        .getSession()
-        .then((value) => {
-          if (alive) setSession(value);
+      getBackupReminderState()
+        .then((state) => {
+          if (alive) setBackupReminder(state.needsReminder);
         })
         .catch(() => undefined);
       loadPreferences()
@@ -139,16 +159,8 @@ export default function SettingsScreen() {
     }
   };
 
-  const chooseLanguage = async (language: LanguagePreference) => {
-    const saved = await persistPrefs({ language });
-    if (saved) {
-      setSheet(null);
-      toast('Dil kaydedildi');
-    }
-  };
-
   const openProfileSheet = () => {
-    setProfileNameInput(prefs?.profile.displayName ?? session?.displayName ?? '');
+    setProfileNameInput(prefs?.profile.displayName ?? '');
     setProfilePhoneInput(prefs?.profile.phone ?? '');
     setSheet('profile');
   };
@@ -165,11 +177,6 @@ export default function SettingsScreen() {
         profile: { displayName: name, phone: profilePhoneInput.trim() },
       });
       if (!saved) return;
-      if (session) {
-        const updatedSession: AuthSession = { ...session, displayName: name };
-        await saveAuthSession(updatedSession);
-        setSession(updatedSession);
-      }
       setSheet(null);
       toast('Profil kaydedildi');
     } catch (error) {
@@ -188,12 +195,6 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleLogout = async () => {
-    await authService.logout();
-    setSession(null);
-    toast('Çıkış yapıldı', 'info');
-  };
-
   const saveName = async () => {
     const trimmed = nameInput.trim();
     if (!trimmed) {
@@ -205,29 +206,60 @@ export default function SettingsScreen() {
       toast('Market adı kaydedildi');
     } catch (error) {
       console.warn('Market adi kaydedilemedi:', error);
-      if (error instanceof ApiError && error.status === 401) {
-        toast('İşlem için giriş gerekli', 'warning');
-        router.push('/login');
-      } else {
-        toast('Kaydedilemedi. Tekrar dene.', 'error');
-      }
+      toast('Kaydedilemedi. Tekrar dene.', 'error');
     }
+  };
+
+  const saveLiveLocation = async (location: LivePriceLocation) => {
+    if (savingLocation) return;
+    const latitude = parseCoordinate(String(location.latitude));
+    const longitude = parseCoordinate(String(location.longitude));
+    const distance = Math.round(parseCoordinate(String(location.distance)));
+    if (
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180 ||
+      !Number.isFinite(distance) ||
+      distance < 1 ||
+      distance > 100
+    ) {
+      toast('Konumu kontrol et: enlem -90/90, boylam -180/180, mesafe 1-100 km olmalı.', 'warning');
+      return;
+    }
+    setSavingLocation(true);
+    try {
+      const saved = await persistPrefs({ livePrices: { latitude, longitude, distance } });
+      if (saved) {
+        setLatInput(String(saved.livePrices.latitude));
+        setLonInput(String(saved.livePrices.longitude));
+        setDistanceInput(String(saved.livePrices.distance));
+        toast('Canlı fiyat konumu kaydedildi');
+      }
+    } finally {
+      setSavingLocation(false);
+    }
+  };
+
+  const handleSaveLiveLocation = () => {
+    void saveLiveLocation({
+      latitude: parseCoordinate(latInput),
+      longitude: parseCoordinate(lonInput),
+      distance: parseCoordinate(distanceInput),
+    });
   };
 
   const handleReset = async () => {
     try {
       await resetDemoData();
       setConfirmOpen(false);
-      toast('Demo verileri sıfırlandı', 'info');
+      toast('Katalog yenilendi (SEHER GIDA)', 'info');
     } catch (error) {
       console.warn('Demo verileri sifirlanamadi:', error);
       setConfirmOpen(false);
-      if (error instanceof ApiError && error.status === 401) {
-        toast('İşlem için giriş gerekli', 'warning');
-        router.push('/login');
-      } else {
-        toast('Sıfırlanmadı. Tekrar dene.', 'error');
-      }
+      toast('Sıfırlanmadı. Tekrar dene.', 'error');
     }
   };
 
@@ -236,6 +268,7 @@ export default function SettingsScreen() {
     setBackupBusy('export');
     try {
       const result = await exportBackupToJson();
+      setBackupReminder(false);
       toast(
         result.shared
           ? 'Yedek hazır, paylaşım menüsü açıldı'
@@ -297,7 +330,7 @@ export default function SettingsScreen() {
     {
       icon: FileUp,
       label: 'Fiyat Listesi Yükle',
-      value: 'PDF • DOCX • CSV',
+      value: 'PDF • XLSX • CSV',
       onPress: () => router.push('/import-prices'),
     },
     {
@@ -318,12 +351,6 @@ export default function SettingsScreen() {
       onPress: () => setSheet('theme'),
     },
     {
-      icon: Globe,
-      label: 'Dil Seçimi',
-      value: prefs?.language === 'en' ? 'English' : 'Türkçe',
-      onPress: () => setSheet('language'),
-    },
-    {
       icon: Info,
       label: 'Uygulama Hakkında',
       onPress: () => setSheet('about'),
@@ -333,18 +360,6 @@ export default function SettingsScreen() {
       label: 'Yardım ve Destek',
       onPress: () => setSheet('help'),
     },
-    session
-      ? {
-          icon: LogOut,
-          label: 'Çıkış Yap',
-          danger: true,
-          onPress: () => void handleLogout(),
-        }
-      : {
-          icon: LogIn,
-          label: 'Giriş Yap',
-          onPress: () => router.push('/login'),
-        },
   ];
 
   const infoRows: { label: string; value: string }[] = [
@@ -356,7 +371,7 @@ export default function SettingsScreen() {
     },
     {
       label: 'Fiyat Karşılaştırma',
-      value: isMockMode ? 'Demo verisi' : 'API verisi',
+      value: 'BİM • A101 • Tarım Kredi • Migros (canlı API + elle)',
     },
   ];
 
@@ -383,13 +398,11 @@ export default function SettingsScreen() {
       ? 'Bildirim Ayarları'
       : sheet === 'theme'
         ? 'Tema Seçimi'
-        : sheet === 'language'
-          ? 'Dil Seçimi'
-          : sheet === 'about'
-            ? 'Uygulama Hakkında'
-            : sheet === 'help'
-              ? 'Yardım ve Destek'
-              : 'Profil';
+        : sheet === 'about'
+          ? 'Uygulama Hakkında'
+          : sheet === 'help'
+            ? 'Yardım ve Destek'
+            : 'Profil';
 
   const faqItems: { question: string; answer: string }[] = [
     {
@@ -400,7 +413,7 @@ export default function SettingsScreen() {
     {
       question: 'Fiyat listesini nasıl yüklerim?',
       answer:
-        'Ayarlar veya Ürünlerim ekranındaki yükle simgesinden PDF, DOCX, CSV ya da TXT dosyanı seç. Önizlemede değişiklikleri onayla; fiyatlar ürünlere uygulanır.',
+        'Ayarlar veya Ürünlerim ekranındaki yükle simgesinden PDF, Word, Excel (XLSX/XLS), CSV ya da TXT dosyanı seç. Önizlemede değişiklikleri onayla; fiyatlar ürünlere uygulanır.',
     },
     {
       question: 'Bildirimleri nasıl kontrol ederim?',
@@ -409,9 +422,8 @@ export default function SettingsScreen() {
     },
     {
       question: 'Rakip fiyatları nereden geliyor?',
-      answer: isMockMode
-        ? 'Şu an demo verisi kullanılıyor. Gerçek API bağlandığında fiyatlar sunucudan gelir ve bu durum Karşılaştırma ekranında belirtilir.'
-        : 'Fiyatlar ASP.NET Core API üzerinden gelir. Karşılaştırma ekranında son güncelleme zamanı görünür.',
+      answer:
+        'BİM, A101, Tarım Kredi ve Migros fiyatları marketfiyati.org.tr üzerinden canlı çekilir (ürün detayı, Karşılaştırma ve Ürünlerim ekranlarındaki güncelle butonları). İstersen Karşılaştırma ekranından elle de fiyat girebilirsin. Çekilen ve girilen fiyatlar cihazda saklanır; sahte fiyat gösterilmez.',
     },
   ];
 
@@ -446,19 +458,40 @@ export default function SettingsScreen() {
         >
           <View style={styles.profileAvatar}>
             <Text style={styles.profileAvatarText}>
-              {initialsOf(prefs?.profile.displayName || session?.displayName || marketName)}
+              {initialsOf(prefs?.profile.displayName || marketName)}
             </Text>
           </View>
           <View style={styles.flex1}>
             <Text style={styles.profileName} numberOfLines={1}>
-              {prefs?.profile.displayName || session?.displayName || marketName}
+              {prefs?.profile.displayName || marketName}
             </Text>
             <Text style={styles.profileSub} numberOfLines={1}>
-              {session?.email ?? (prefs?.profile.phone || 'Market Yöneticisi')}
+              {prefs?.profile.phone || 'Market Yöneticisi'}
             </Text>
           </View>
           <ChevronRight size={19} color={colors.muted} strokeWidth={2.2} />
         </Pressable>
+
+        {backupReminder ? (
+          <Pressable
+            onPress={() => void handleExportBackup()}
+            disabled={backupBusy !== null}
+            style={({ pressed }) => [styles.backupBanner, { opacity: pressed ? 0.9 : 1 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Yedek alın, verilerinizi korumak için yedek alın"
+          >
+            <View style={styles.backupBannerIconWrap}>
+              <ShieldAlert size={19} color={colors.warning} strokeWidth={2.1} />
+            </View>
+            <View style={styles.flex1}>
+              <Text style={styles.backupBannerTitle}>Verilerinizi korumak için yedek alın</Text>
+              <Text style={styles.backupBannerDesc}>
+                Son yedeğiniz 7 günden eski veya hiç alınmamış. Dokunun, yedeğiniz hazırlansın.
+              </Text>
+            </View>
+            <Text style={styles.backupBannerAction}>Yedekle</Text>
+          </Pressable>
+        ) : null}
 
         <View style={[styles.menuCard, shadowCard]}>
           {menuRows.map((row, index) => {
@@ -536,33 +569,106 @@ export default function SettingsScreen() {
         </View>
 
         <View style={styles.sectionGap}>
-          <SectionHeader title="Hesap" subtitle="Yazma işlemleri giriş ister" />
+          <SectionHeader
+            title="Canlı Fiyat Konumu"
+            subtitle="BİM, A101, Tarım Kredi ve Migros fiyatları bu konuma göre çekilir"
+          />
           <View style={[styles.card, shadowCard]}>
-            <View style={styles.cloudHeader}>
+            <View style={styles.fieldIconRow}>
               <View style={styles.fieldIconWrap}>
-                <User size={18} color={colors.primary} strokeWidth={2.1} />
+                <MapPin size={18} color={colors.primary} strokeWidth={2.1} />
               </View>
-              <View style={styles.flex1}>
-                <Text style={styles.fieldLabel}>
-                  {session ? session.displayName ?? session.email : 'Giriş yapılmadı'}
-                </Text>
-                <Text style={styles.cloudDesc}>
-                  {session
-                    ? session.email
-                    : 'Ürün eklemek, düzenlemek ve silmek için giriş yap.'}
-                </Text>
-              </View>
+              <Text style={styles.fieldLabel}>Şehir Seç veya Koordinat Gir</Text>
             </View>
-            <Text style={styles.cloudDesc}>
-              {session
-                ? 'Çıkış yapmak için yukarıdaki menüden Çıkış Yap satırını kullan.'
-                : 'Giriş yapmak için yukarıdaki menüden Giriş Yap satırını kullan.'}
+            <View style={styles.cityChipsWrap}>
+              {CITY_PRESETS.map((preset) => {
+                const active =
+                  prefs?.livePrices.latitude === preset.location.latitude &&
+                  prefs?.livePrices.longitude === preset.location.longitude;
+                return (
+                  <Pressable
+                    key={preset.label}
+                    onPress={() => void saveLiveLocation(preset.location)}
+                    disabled={savingLocation}
+                    style={[
+                      styles.cityChip,
+                      active && styles.cityChipActive,
+                      { opacity: savingLocation ? 0.65 : 1 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`${preset.label} konumunu kullan`}
+                  >
+                    <Text
+                      style={[
+                        styles.cityChipText,
+                        { color: active ? colors.white : colors.inkSoft },
+                      ]}
+                    >
+                      {preset.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.fieldLabel}>Enlem</Text>
+            <TextInput
+              value={latInput}
+              onChangeText={setLatInput}
+              placeholder={String(DEFAULT_LIVE_LOCATION.latitude)}
+              placeholderTextColor={colors.muted}
+              style={[styles.input, styles.coordInput]}
+              keyboardType="decimal-pad"
+              returnKeyType="next"
+              accessibilityLabel="Enlem"
+            />
+            <Text style={[styles.fieldLabel, styles.coordLabelGap]}>Boylam</Text>
+            <TextInput
+              value={lonInput}
+              onChangeText={setLonInput}
+              placeholder={String(DEFAULT_LIVE_LOCATION.longitude)}
+              placeholderTextColor={colors.muted}
+              style={[styles.input, styles.coordInput]}
+              keyboardType="decimal-pad"
+              returnKeyType="next"
+              accessibilityLabel="Boylam"
+            />
+            <Text style={[styles.fieldLabel, styles.coordLabelGap]}>
+              Arama yarıçapı (km)
+            </Text>
+            <TextInput
+              value={distanceInput}
+              onChangeText={setDistanceInput}
+              placeholder={String(DEFAULT_LIVE_LOCATION.distance)}
+              placeholderTextColor={colors.muted}
+              style={[styles.input, styles.coordInput]}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              onSubmitEditing={handleSaveLiveLocation}
+              accessibilityLabel="Arama yarıçapı kilometre"
+            />
+            <Pressable
+              onPress={handleSaveLiveLocation}
+              disabled={savingLocation}
+              style={({ pressed }) => [
+                styles.saveButton,
+                { opacity: savingLocation ? 0.7 : pressed ? 0.9 : 1 },
+              ]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.saveButtonText}>
+                {savingLocation ? 'Kaydediliyor…' : 'Konumu Kaydet'}
+              </Text>
+            </Pressable>
+            <Text style={styles.coordHint}>
+              Varsayılan: İstanbul (41,0082 / 28,9784, 15 km). Konum yalnızca
+              canlı fiyat aramasında kullanılır.
             </Text>
           </View>
         </View>
 
         <View style={styles.sectionGap}>
-          <SectionHeader title="Backend (ASP.NET Core)" subtitle="API bağlantı durumu" />
+          <SectionHeader title="Veri Durumu" subtitle="Bu cihazda saklanır" />
           <View style={[styles.card, shadowCard]}>
             <View style={styles.cloudHeader}>
               <View style={styles.fieldIconWrap}>
@@ -591,8 +697,8 @@ export default function SettingsScreen() {
             </View>
             <Text style={styles.cloudDesc}>
               {isMockMode
-                ? 'Şu an veriler cihazda saklanıyor (mock servisler). Backend hazır olduğunda .env dosyasına EXPO_PUBLIC_API_URL=http://localhost:5000/api ekleyip EXPO_PUBLIC_USE_MOCK_API=false yapman yeterli — ekranlar değişmez.'
-                : `Uygulama ASP.NET Core Web API üzerinden çalışıyor: ${apiConfig.baseUrl}`}
+                ? 'Veriler bu telefonda SQLite ile saklanır. Giriş gerekmez; uygulamayı açıp hemen çalışmaya başlarsın.'
+                : `Uygulama şu adrese bağlı: ${apiConfig.baseUrl}`}
             </Text>
           </View>
         </View>
@@ -615,11 +721,11 @@ export default function SettingsScreen() {
         <View style={styles.sectionGap}>
           <SectionHeader title="Veri Yönetimi" />
           <View style={[styles.card, shadowCard]}>
-            <Text style={styles.dangerTitle}>Demo verilerini sıfırla</Text>
+            <Text style={styles.dangerTitle}>Kataloğu yenile</Text>
             <Text style={styles.dangerDesc}>
               {isMockMode
-                ? 'Eklediğin ürünler silinir ve örnek başlangıç verisi geri yüklenir.'
-                : 'Sıfırlama yalnızca yerel (mock) modda çalışır. API modunda veriler sunucudan gelir.'}
+                ? 'Eklediğin ürünler silinir ve SEHER GIDA başlangıç kataloğu geri yüklenir.'
+                : 'Katalog yenileme yalnızca yerel (mock) modda çalışır. API modunda veriler sunucudan gelir.'}
             </Text>
             {isMockMode ? (
               <Pressable
@@ -631,7 +737,7 @@ export default function SettingsScreen() {
                 accessibilityRole="button"
               >
                 <RotateCcw size={17} color={colors.danger} strokeWidth={2.2} />
-                <Text style={styles.resetButtonText}>Demo Verilerini Sıfırla</Text>
+                <Text style={styles.resetButtonText}>Kataloğu Yenile (SEHER GIDA)</Text>
               </Pressable>
             ) : null}
           </View>
@@ -692,10 +798,9 @@ export default function SettingsScreen() {
               diğer market fiyatlarıyla karşılaştırmanı sağlar.
             </Text>
             <Text style={[styles.aboutText, styles.aboutSecond]}>
-              Veri katmanı productService ve marketPriceService üzerinden çalışır.
-              Mobil uygulama SQL Server’a doğrudan bağlanmaz; tüm işlemler ileride
-              ASP.NET Core Web API üzerinden yapılır. Rakip fiyatları API’de yoksa
-              karşılaştırma demo verisine döner ve bu durum ekranda belirtilir.
+              Veriler bu telefonda saklanır. Rakip fiyatları marketfiyati.org.tr
+              üzerinden canlı çekilir ya da Karşılaştırma ekranından elle girilir;
+              sahte fiyat gösterilmez.
             </Text>
           </View>
         </View>
@@ -828,38 +933,6 @@ export default function SettingsScreen() {
                     );
                   })}
                 </View>
-              ) : sheet === 'language' ? (
-                <View>
-                  <Text style={[styles.sheetDesc, { color: ui.sub }]}>
-                    Dil tercihin cihazda saklanır.
-                  </Text>
-                  {(
-                    [
-                      { value: 'tr' as LanguagePreference, label: 'Türkçe' },
-                      { value: 'en' as LanguagePreference, label: 'English' },
-                    ]
-                  ).map((option) => {
-                    const selected = prefs?.language === option.value;
-                    return (
-                      <Pressable
-                        key={option.value}
-                        onPress={() => void chooseLanguage(option.value)}
-                        style={({ pressed }) => [
-                          styles.optionRow,
-                          { borderColor: ui.border, backgroundColor: ui.row },
-                          pressed && { opacity: 0.85 },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                      >
-                        <Text style={[styles.switchLabel, styles.flex1, { color: ui.text }]}>
-                          {option.label}
-                        </Text>
-                        {selected ? <Check size={19} color={colors.primary} strokeWidth={2.6} /> : null}
-                      </Pressable>
-                    );
-                  })}
-                </View>
               ) : sheet === 'about' ? (
                 <View>
                   <Text style={[styles.sheetDesc, { color: ui.sub }]}>
@@ -940,15 +1013,15 @@ export default function SettingsScreen() {
                   <View style={styles.profileSheetHead}>
                     <View style={styles.profileAvatar}>
                       <Text style={styles.profileAvatarText}>
-                        {initialsOf(profileNameInput || prefs?.profile.displayName || session?.displayName || marketName)}
+                        {initialsOf(profileNameInput || prefs?.profile.displayName || marketName)}
                       </Text>
                     </View>
                     <View style={styles.flex1}>
                       <Text style={[styles.switchLabel, { color: ui.text }]}>
-                        {session ? 'Hesabım' : 'Yerel Profil'}
+                        Yerel Profil
                       </Text>
                       <Text style={[styles.switchDesc, { color: ui.sub }]}>
-                        {session?.email ?? 'Giriş yapmadan adın bu cihazda saklanır.'}
+                        Adın bu cihazda saklanır; giriş gerekmez.
                       </Text>
                     </View>
                   </View>
@@ -979,18 +1052,6 @@ export default function SettingsScreen() {
                     keyboardType="phone-pad"
                     returnKeyType="done"
                   />
-                  {!session ? (
-                    <Pressable
-                      onPress={() => {
-                        setSheet(null);
-                        router.push('/login');
-                      }}
-                      hitSlop={6}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.loginHint}>Hesap oluşturmak için giriş yap</Text>
-                    </Pressable>
-                  ) : null}
                   <Pressable
                     onPress={() => void saveProfile()}
                     disabled={savingProfile}
@@ -1278,5 +1339,40 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   sheetFieldGap: { marginTop: spacing.sm },
-  loginHint: { fontSize: 13.5, color: colors.primaryDark, fontWeight: '700', marginBottom: spacing.md },
+  backupBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.goldSoft,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+  },
+  backupBannerIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupBannerTitle: { fontSize: 14.5, fontWeight: '800', color: colors.ink },
+  backupBannerDesc: { fontSize: 12.5, color: colors.inkSoft, marginTop: 2, lineHeight: 17 },
+  backupBannerAction: { fontSize: 14, fontWeight: '800', color: colors.primaryDark },
+  cityChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  cityChip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  cityChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  cityChipText: { fontSize: 13.5, fontWeight: '700' },
+  coordInput: { marginTop: spacing.sm },
+  coordLabelGap: { marginTop: spacing.md },
+  coordHint: { fontSize: 12.5, color: colors.mutedDark, lineHeight: 18, marginTop: spacing.md },
 });

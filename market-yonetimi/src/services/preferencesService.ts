@@ -29,11 +29,27 @@ export interface ProfilePreferences {
   phone: string;
 }
 
+/** Canlı market fiyatları (marketfiyati.org.tr) için arama konumu. */
+export interface LivePriceLocation {
+  latitude: number;
+  longitude: number;
+  /** Arama yarıçapı (km). */
+  distance: number;
+}
+
+/** Varsayılan konum: İstanbul. */
+export const DEFAULT_LIVE_LOCATION: LivePriceLocation = {
+  latitude: 41.0082,
+  longitude: 28.9784,
+  distance: 15,
+};
+
 export interface AppPreferences {
   notifications: NotificationPreferences;
   theme: ThemePreference;
   language: LanguagePreference;
   profile: ProfilePreferences;
+  livePrices: LivePriceLocation;
 }
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
@@ -41,6 +57,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'system',
   language: 'tr',
   profile: { displayName: '', phone: '' },
+  livePrices: { ...DEFAULT_LIVE_LOCATION },
 };
 
 function asTheme(value: unknown): ThemePreference {
@@ -59,6 +76,22 @@ function asBool(value: unknown, fallback: boolean): boolean {
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function asFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+export function sanitizeLiveLocation(raw: unknown): LivePriceLocation {
+  const parsed = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<LivePriceLocation>;
+  const latitude = asFiniteNumber(parsed.latitude, DEFAULT_LIVE_LOCATION.latitude);
+  const longitude = asFiniteNumber(parsed.longitude, DEFAULT_LIVE_LOCATION.longitude);
+  const distance = asFiniteNumber(parsed.distance, DEFAULT_LIVE_LOCATION.distance);
+  return {
+    latitude: Math.min(90, Math.max(-90, latitude)),
+    longitude: Math.min(180, Math.max(-180, longitude)),
+    distance: Math.min(100, Math.max(1, Math.round(distance) || DEFAULT_LIVE_LOCATION.distance)),
+  };
 }
 
 /** Ham veriyi doğrulanmış tercihlere çevirir (taşıma/yedek için de kullanılır). */
@@ -81,6 +114,7 @@ export function sanitizePreferences(raw: unknown): AppPreferences {
       displayName: asText(profile.displayName),
       phone: asText(profile.phone),
     },
+    livePrices: sanitizeLiveLocation(parsed.livePrices),
   };
 }
 
@@ -126,6 +160,9 @@ export async function savePreferences(patch: Partial<AppPreferences>): Promise<A
     ...patch,
     notifications: { ...current.notifications, ...(patch.notifications ?? {}) },
     profile: { ...current.profile, ...(patch.profile ?? {}) },
+    livePrices: patch.livePrices
+      ? sanitizeLiveLocation({ ...current.livePrices, ...patch.livePrices })
+      : current.livePrices,
   };
   await sqliteSavePreferencesJson(JSON.stringify(next));
   return next;

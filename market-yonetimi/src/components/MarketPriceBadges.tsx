@@ -1,0 +1,131 @@
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import {
+  getMarketVisual,
+  PRIORITY_MARKET_IDS,
+  resolveMarketId,
+  shortLabelForMarketName,
+} from '../data/markets';
+import { competitorRecordToMarketPrice } from '../services/marketPriceService';
+import { sqliteLoadCompetitorPrices } from '../services/storage/sqliteStorage';
+import { colors, radius, spacing } from '../theme/theme';
+import type { MarketPrice, Product } from '../types';
+import { formatTL } from '../utils/money';
+
+/**
+ * Ürünün kayıtlı/çekilmiş rakip fiyatlarını öncelik sırasına göre döner:
+ * BİM, A101, Tarım Kredi, Migros, sonra diğerleri (ŞOK, CarrefourSA...).
+ */
+export function priorityPrices(prices: MarketPrice[] | undefined | null): MarketPrice[] {
+  if (!prices || prices.length === 0) return [];
+  const priorityIndex = (price: MarketPrice): number => {
+    const marketId = resolveMarketId({ marketId: price.marketId, marketName: price.marketName });
+    const index = marketId ? PRIORITY_MARKET_IDS.indexOf(marketId) : -1;
+    return index >= 0 ? index : PRIORITY_MARKET_IDS.length;
+  };
+  return [...prices]
+    .filter((price) => Number.isFinite(price.price) && price.price > 0)
+    .sort((a, b) => {
+      const diff = priorityIndex(a) - priorityIndex(b);
+      return diff !== 0 ? diff : a.price - b.price;
+    })
+    .slice(0, 4);
+}
+
+/**
+ * Kompakt karşılaştırma rozetleri: "BİM 45,00 ₺", "TK 43,90 ₺"...
+ * Rakip bizden ucuzsa fiyat yeşil, pahalıysa kırmızı vurgulanır.
+ * Kayıtlı fiyat yoksa hiçbir şey çizilmez (sahte fiyat gösterilmez).
+ */
+export function MarketPriceBadges({
+  product,
+  prices,
+}: {
+  product: Product;
+  prices?: MarketPrice[] | null;
+}) {
+  const visible = priorityPrices(prices);
+  if (visible.length === 0) return null;
+  return (
+    <View style={styles.wrap}>
+      {visible.map((price) => {
+        const visual = getMarketVisual(price.marketName);
+        const cheaper = price.price < product.salePrice;
+        const pricier = price.price > product.salePrice;
+        return (
+          <View
+            key={`${price.marketId ?? price.marketName}-${price.id}`}
+            style={[styles.badge, { backgroundColor: visual.softColor }]}
+          >
+            <Text style={[styles.label, { color: visual.color }]}>
+              {shortLabelForMarketName(price.marketName)}
+            </Text>
+            <Text
+              style={[
+                styles.price,
+                cheaper && styles.priceCheaper,
+                pricier && styles.pricePricier,
+              ]}
+            >
+              {formatTL(price.price)}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export type CompetitorPricesByProduct = Map<string, MarketPrice[]>;
+
+/**
+ * Tüm kayıtlı rakip fiyatlarını tek seferde yükleyip ürün kimliğine göre
+ * gruplar. `refreshTick` değişince yeniden yükler (canlı çekim sonrası).
+ */
+export function useCompetitorPricesByProduct(
+  refreshTick = 0,
+): CompetitorPricesByProduct {
+  const [byProduct, setByProduct] = useState<CompetitorPricesByProduct>(new Map());
+
+  useEffect(() => {
+    let alive = true;
+    sqliteLoadCompetitorPrices()
+      .then((rows) => {
+        if (!alive) return;
+        const map: CompetitorPricesByProduct = new Map();
+        for (const row of rows) {
+          const list = map.get(row.productId) ?? [];
+          list.push(competitorRecordToMarketPrice(row));
+          map.set(row.productId, list);
+        }
+        setByProduct(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [refreshTick]);
+
+  return byProduct;
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginTop: spacing.sm,
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  label: { fontSize: 10.5, fontWeight: '800' },
+  price: { fontSize: 10.5, fontWeight: '800', color: colors.ink },
+  priceCheaper: { color: colors.success },
+  pricePricier: { color: colors.danger },
+});

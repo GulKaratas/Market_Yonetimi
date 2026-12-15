@@ -5,6 +5,8 @@ export interface MarketPrice {
   productId: string;
   barcode: string;
   marketName: string;
+  /** Bilinen market kimliği (marketfiyati.org.tr `marketAdi`); yoksa undefined. */
+  marketId?: string;
   price: number;
   currency: 'TRY';
   lastUpdated: string;
@@ -14,8 +16,13 @@ export interface MarketPrice {
 export type MarketPriceResponse = MarketPrice;
 
 export interface CompetitorMarket {
+  /** Uygulama içi kimlik; marketfiyati.org.tr `marketAdi` değeriyle aynıdır. */
   id: string;
+  /** Canlı API'deki `marketAdi` değeri (örn. "tarim_kredi"). */
+  apiId: string;
   name: string;
+  /** Rozetlerde kullanılan kısa etiket (örn. Tarım Kredi için "TK"). */
+  shortName: string;
   color: string;
   softColor: string;
   initials: string;

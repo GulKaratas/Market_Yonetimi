@@ -4,6 +4,7 @@ import { DEFAULT_MARKET_NAME } from '../constants';
 import { seedAllHistory, seedProducts } from '../services/mock/products';
 import {
   sqliteClearState,
+  sqliteDeleteMeta,
   sqliteGetMeta,
   sqliteHasStoredState,
   sqliteLoadState,
@@ -23,6 +24,34 @@ const LEGACY_KEY_MOCK = 'marketim.store.v1';
 const LEGACY_STORAGE_KEY = isApiMode ? LEGACY_KEY_API : LEGACY_KEY_MOCK;
 const META_MIGRATED_STORE = 'migrated_store_v1';
 const META_MIGRATED_STORE_AT = 'migrated_store_at';
+const META_SEED_VERSION = 'catalog_seed_version';
+
+/**
+ * Başlangıç kataloğu sürümü. Sürüm yükselince, cihazda yalnızca eski
+ * sahte demo ürünleri kaldıysa katalog gerçek SEHER GIDA listesiyle
+ * değiştirilir; kullanıcının kendi ürünleri varsa veri korunur ve
+ * katalog Ayarlar’daki "Kataloğu Yenile" ile yenilenebilir.
+ */
+export const CATALOG_SEED_VERSION = 'seher-gida-bakkal-v1';
+
+const LEGACY_DEMO_PRODUCT_IDS = new Set([
+  'p-coke-1l',
+  'p-sut-1l',
+  'p-kasar-400',
+  'p-yumurta-15',
+  'p-ekmek-400',
+  'p-yag-1l',
+  'p-bal-460',
+  'p-kahve-250',
+  'p-pirinc-1kg',
+  'p-makarna-500',
+  'p-cikolata-80',
+  'p-domates-1kg',
+  'p-muz-1kg',
+  'p-sampuan-500',
+  'p-cay-500',
+  'p-su-15l',
+]);
 
 export function buildSeedState(): StoredState {
   const products = seedProducts();
@@ -144,12 +173,45 @@ export function ensureStoreMigrated(): Promise<void> {
   return migrationPromise;
 }
 
+/** Seed kataloğun güncel olduğunu işaretler. */
+export async function markCatalogSeedCurrent(): Promise<void> {
+  await sqliteSetMeta(META_SEED_VERSION, CATALOG_SEED_VERSION);
+}
+
+function isLegacyDemoOnly(products: Product[]): boolean {
+  return (
+    products.length > 0 &&
+    products.every((p) => LEGACY_DEMO_PRODUCT_IDS.has(p.id))
+  );
+}
+
+/**
+ * Katalog sürümünü denetler: eski sürümde yalnızca sahte demo ürünleri
+ * kaldıysa gerçek SEHER GIDA kataloğuyla değiştirir (market adı korunur).
+ * Kullanıcı ürünü içeren durumda veri silinmez; sürüm güncel işaretlenir.
+ */
+async function ensureCatalogSeedCurrent(): Promise<void> {
+  try {
+    if ((await sqliteGetMeta(META_SEED_VERSION)) === CATALOG_SEED_VERSION) return;
+    const current = await sqliteLoadState();
+    if (current && isLegacyDemoOnly(current.products)) {
+      const seed = buildSeedState();
+      seed.marketName = current.marketName;
+      await sqliteReplaceState(seed);
+    }
+    await sqliteSetMeta(META_SEED_VERSION, CATALOG_SEED_VERSION);
+  } catch {
+    // Sürüm denetimi açılışı engellemesin; katalog yine de seed’den gelir.
+  }
+}
+
 /** Kayıt yoksa seed oluşturup döndürür (yalnızca mock modda kullanılır). */
 export async function loadStoredState(): Promise<StoredState> {
   const cached = await loadCachedState();
   if (cached) return cached;
   const seed = buildSeedState();
   await saveStoredState(seed).catch(() => undefined);
+  await markCatalogSeedCurrent().catch(() => undefined);
   return seed;
 }
 
@@ -162,6 +224,7 @@ export function ensureLocalStoreReady(): Promise<StoredState> {
 export async function loadCachedState(): Promise<StoredState | null> {
   try {
     await ensureStoreMigrated();
+    await ensureCatalogSeedCurrent();
     return await sqliteLoadState();
   } catch {
     return null;
@@ -174,4 +237,5 @@ export async function saveStoredState(state: StoredState): Promise<void> {
 
 export async function clearStoredState(): Promise<void> {
   await sqliteClearState();
+  await sqliteDeleteMeta(META_SEED_VERSION).catch(() => undefined);
 }

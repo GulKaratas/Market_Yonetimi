@@ -48,6 +48,18 @@ export function round2(value: number): number {
 }
 
 /**
+ * Satış fiyatı bilinmeyen ürün için alış fiyatının %20 fazlasını
+ * yuvarlanmış (kademe üstüne tamamlanmış) bir satış fiyatına çevirir.
+ * Örn. alış 14,25 → ham 17,10 → 17,50 ₺.
+ */
+export function suggestedSalePrice(purchasePrice: number): number {
+  if (!Number.isFinite(purchasePrice) || purchasePrice <= 0) return 0;
+  const raw = purchasePrice * 1.2;
+  const step = raw < 100 ? 0.5 : raw < 1000 ? 1 : 5;
+  return round2(Math.ceil(raw / step) * step);
+}
+
+/**
  * Türkçe fiyat girişini sayıya çevirir.
  * "45,90", "45.90" ve "1.234,56" formatlarının hepsini destekler.
  */

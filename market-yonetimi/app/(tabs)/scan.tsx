@@ -40,7 +40,7 @@ export default function ScanScreen() {
   const { width } = useWindowDimensions();
   const isFocused = useIsFocused();
   const params = useLocalSearchParams<{ mode?: string }>();
-  const pickMode = params.mode === 'pick';
+  const pickMode = params.mode === 'pick' || params.mode === 'sale';
   const toast = useToast();
   const { findByBarcode, products, refresh } = useStore();
 
@@ -74,6 +74,7 @@ export default function ScanScreen() {
       if (pickMode) {
         setPickedBarcode(code);
         if (router.canGoBack()) router.back();
+        else if (params.mode === 'sale') router.replace('/quick-sale');
         else router.replace({ pathname: '/product/new', params: { barcode: code } });
         return;
       }
@@ -95,7 +96,7 @@ export default function ScanScreen() {
       }
       setNotFound(code);
     },
-    [findByBarcode, pickMode, refresh],
+    [findByBarcode, pickMode, refresh, params.mode],
   );
 
   const { locked, handleScanned, unlock } = useBarcodeScanner(resolveCode, {

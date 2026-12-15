@@ -33,7 +33,6 @@ import { useStore } from '../store/StoreContext';
 import { consumePickedBarcode } from '../store/scanHandoff';
 import { colors, radius, spacing } from '../theme/theme';
 import type { Product } from '../types';
-import { ApiError } from '../types/api';
 import { calcProfit, formatPercent, formatTL, parsePriceInput, toInputString } from '../utils/money';
 import { normalizeBarcode } from '../utils/text';
 import { BackButton, CircleIconButton } from './primitives';
@@ -188,10 +187,7 @@ export function ProductForm({ mode, product, initialBarcode }: ProductFormProps)
     }
     } catch (error) {
       console.warn('Ürün kaydedilemedi:', error);
-      if (error instanceof ApiError && error.status === 401) {
-        toast('İşlem için giriş gerekli', 'warning');
-        router.push('/login');
-      } else if (error instanceof Error && error.message) {
+      if (error instanceof Error && error.message) {
         toast(error.message, 'error');
       } else {
         toast('Kaydedilemedi. Tekrar dene.', 'error');
@@ -302,7 +298,7 @@ export function ProductForm({ mode, product, initialBarcode }: ProductFormProps)
               setName(t);
               setErrors((p) => ({ ...p, name: undefined }));
             }}
-            placeholder="Örn. Coca-Cola 1 L"
+            placeholder="Örn. İÇİM SÜT YAĞLI 1LT x12"
             placeholderTextColor={colors.muted}
             style={[styles.input, errors.name ? styles.inputError : null]}
             returnKeyType="next"

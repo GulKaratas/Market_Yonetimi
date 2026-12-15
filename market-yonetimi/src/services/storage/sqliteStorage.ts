@@ -93,15 +93,71 @@ CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sales (
+  id TEXT PRIMARY KEY,
+  total_amount REAL NOT NULL DEFAULT 0,
+  total_cost REAL NOT NULL DEFAULT 0,
+  total_profit REAL NOT NULL DEFAULT 0,
+  item_count REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS sale_items (
+  id TEXT PRIMARY KEY,
+  sale_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  product_name TEXT NOT NULL DEFAULT '',
+  barcode TEXT NOT NULL DEFAULT '',
+  quantity REAL NOT NULL DEFAULT 0,
+  unit_price REAL NOT NULL DEFAULT 0,
+  unit_cost REAL NOT NULL DEFAULT 0,
+  line_total REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS competitor_prices (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL,
+  barcode TEXT NOT NULL DEFAULT '',
+  market_name TEXT NOT NULL DEFAULT '',
+  market_id TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'local',
+  price REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_products_barcode ON products (barcode);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products (category);
 CREATE INDEX IF NOT EXISTS idx_products_category_id ON products (category_id);
 CREATE INDEX IF NOT EXISTS idx_price_history_product_changed
   ON price_history (product_id, changed_at);
 CREATE INDEX IF NOT EXISTS idx_favorites_created ON favorites (created_at);
+CREATE INDEX IF NOT EXISTS idx_sales_created ON sales (created_at);
+CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items (sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_items_product ON sale_items (product_id);
+CREATE INDEX IF NOT EXISTS idx_competitor_product ON competitor_prices (product_id);
+CREATE INDEX IF NOT EXISTS idx_competitor_barcode ON competitor_prices (barcode);
 `;
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+/**
+ * Eski competitor_prices tablosuna yeni sütunları ekler.
+ * CREATE TABLE IF NOT EXISTS mevcut tabloyu değiştirmediği için
+ * market_id/source sütunları ayrıca taşınır.
+ */
+async function migrateCompetitorPricesTable(db: SQLite.SQLiteDatabase): Promise<void> {
+  const columns = await db.getAllAsync<{ name: string }>(
+    'PRAGMA table_info(competitor_prices)',
+  );
+  const names = new Set(columns.map((c) => c.name));
+  if (!names.has('market_id')) {
+    await db.runAsync(
+      "ALTER TABLE competitor_prices ADD COLUMN market_id TEXT NOT NULL DEFAULT ''",
+    );
+  }
+  if (!names.has('source')) {
+    await db.runAsync(
+      "ALTER TABLE competitor_prices ADD COLUMN source TEXT NOT NULL DEFAULT 'local'",
+    );
+  }
+}
 
 /** Veritabanını tek seferlik açar; şema yoksa oluşturur. */
 export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
@@ -109,6 +165,7 @@ export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
     dbPromise = (async () => {
       const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
       await db.execAsync(SCHEMA_SQL);
+      await migrateCompetitorPricesTable(db);
       return db;
     })().catch((error: unknown) => {
       dbPromise = null;
@@ -380,6 +437,7 @@ export async function sqliteDeleteProduct(id: string): Promise<void> {
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM price_history WHERE product_id = ?', id);
     await db.runAsync('DELETE FROM favorites WHERE product_id = ?', id);
+    await db.runAsync('DELETE FROM competitor_prices WHERE product_id = ?', id);
     await db.runAsync('DELETE FROM products WHERE id = ?', id);
   });
 }
@@ -505,11 +563,50 @@ export async function sqliteSavePreferencesJson(json: string): Promise<void> {
 /* Yedekten tam geri yükleme                                           */
 /* ------------------------------------------------------------------ */
 
+export interface SaleRecord {
+  id: string;
+  totalAmount: number;
+  totalCost: number;
+  totalProfit: number;
+  itemCount: number;
+  createdAt: string;
+}
+
+export interface SaleItemRecord {
+  id: string;
+  saleId: string;
+  productId: string;
+  productName: string;
+  barcode: string;
+  quantity: number;
+  unitPrice: number;
+  unitCost: number;
+  lineTotal: number;
+}
+
+export type CompetitorPriceSource = 'local' | 'api' | 'mock';
+
+export interface CompetitorPriceRecord {
+  id: string;
+  productId: string;
+  barcode: string;
+  marketName: string;
+  /** Bilinen market kimliği (apiId ile aynı); bilinmiyorsa ''. */
+  marketId: string;
+  /** 'api': canlı marketfiyati.org.tr önbelleği, 'local': elle girilmiş. */
+  source: CompetitorPriceSource;
+  price: number;
+  updatedAt: string;
+}
+
 export interface SqliteRestorePayload {
   state: StoredState;
   favoriteIds: string[];
   /** Tercihler JSON metni; null ise mevcut tercihler silinir. */
   preferencesJson: string | null;
+  sales?: SaleRecord[];
+  saleItems?: SaleItemRecord[];
+  competitorPrices?: CompetitorPriceRecord[];
 }
 
 /**
@@ -533,7 +630,428 @@ export async function sqliteRestoreAll(payload: SqliteRestorePayload): Promise<v
         payload.preferencesJson,
       );
     }
+    if (payload.sales !== undefined) {
+      await db.runAsync('DELETE FROM sale_items');
+      await db.runAsync('DELETE FROM sales');
+      for (const sale of payload.sales) {
+        await db.runAsync(
+          'INSERT INTO sales (id, total_amount, total_cost, total_profit, item_count, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          sale.id,
+          sale.totalAmount,
+          sale.totalCost,
+          sale.totalProfit,
+          sale.itemCount,
+          sale.createdAt,
+        );
+      }
+      for (const item of payload.saleItems ?? []) {
+        await db.runAsync(
+          'INSERT INTO sale_items (id, sale_id, product_id, product_name, barcode, quantity, unit_price, unit_cost, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          item.id,
+          item.saleId,
+          item.productId,
+          item.productName,
+          item.barcode,
+          item.quantity,
+          item.unitPrice,
+          item.unitCost,
+          item.lineTotal,
+        );
+      }
+    }
+    if (payload.competitorPrices !== undefined) {
+      await db.runAsync('DELETE FROM competitor_prices');
+      for (const row of payload.competitorPrices) {
+        await db.runAsync(
+          'INSERT INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          row.id,
+          row.productId,
+          row.barcode,
+          row.marketName,
+          row.marketId ?? '',
+          row.source ?? 'local',
+          row.price,
+          row.updatedAt,
+        );
+      }
+    }
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Hızlı satış / kasa                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface RecordSaleLineInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface TodaySalesStats {
+  revenue: number;
+  profit: number;
+  saleCount: number;
+  itemCount: number;
+}
+
+/**
+ * Kasadan tek satış kaydeder: satış + satırları eklenir, her ürünün
+ * stoğu aynı transaction içinde düşülür. Stok 0 altına inmez;
+ * yetersiz stok varsa 0'a çekilir ve uyarı listesi döner.
+ */
+export async function sqliteRecordSale(lines: RecordSaleLineInput[]): Promise<{
+  sale: SaleRecord;
+  warnings: string[];
+}> {
+  if (lines.length === 0) throw new Error('Satılacak ürün yok.');
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+  const saleId = makeId('sale');
+  const warnings: string[] = [];
+  let totalAmount = 0;
+  let totalCost = 0;
+  let itemCount = 0;
+  const prepared: {
+    productId: string;
+    name: string;
+    barcode: string;
+    quantity: number;
+    unitPrice: number;
+    unitCost: number;
+    lineTotal: number;
+    newStock: number;
+  }[] = [];
+
+  await db.withTransactionAsync(async () => {
+    for (const line of lines) {
+      const qty = Number(line.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) continue;
+      const row = await db.getFirstAsync<ProductRow>(
+        `SELECT ${PRODUCT_COLUMNS} FROM products WHERE id = ?`,
+        line.productId,
+      );
+      if (!row) {
+        warnings.push('Sepetteki bir ürün bulunamadı ve atlandı.');
+        continue;
+      }
+      const product = productFromRow(row);
+      const newStock = Math.max(0, product.stockQuantity - qty);
+      if (qty > product.stockQuantity) {
+        warnings.push(`${product.name}: stok yetersiz, stok 0'a çekildi.`);
+      }
+      const lineTotal = round2(qty * product.salePrice);
+      prepared.push({
+        productId: product.id,
+        name: product.name,
+        barcode: product.barcode,
+        quantity: qty,
+        unitPrice: product.salePrice,
+        unitCost: product.purchasePrice,
+        lineTotal,
+        newStock,
+      });
+      totalAmount += lineTotal;
+      totalCost += qty * product.purchasePrice;
+      itemCount += qty;
+      await db.runAsync(
+        'UPDATE products SET stock_quantity = ?, updated_at = ? WHERE id = ?',
+        newStock,
+        now,
+        product.id,
+      );
+    }
+    if (prepared.length === 0) {
+      throw new Error('Satılacak geçerli ürün bulunamadı.');
+    }
+    totalAmount = round2(totalAmount);
+    totalCost = round2(totalCost);
+    const totalProfit = round2(totalAmount - totalCost);
+    await db.runAsync(
+      'INSERT INTO sales (id, total_amount, total_cost, total_profit, item_count, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      saleId,
+      totalAmount,
+      totalCost,
+      totalProfit,
+      itemCount,
+      now,
+    );
+    for (const item of prepared) {
+      await db.runAsync(
+        'INSERT INTO sale_items (id, sale_id, product_id, product_name, barcode, quantity, unit_price, unit_cost, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        makeId('si'),
+        saleId,
+        item.productId,
+        item.name,
+        item.barcode,
+        item.quantity,
+        item.unitPrice,
+        item.unitCost,
+        item.lineTotal,
+      );
+    }
+  });
+
+  return {
+    sale: {
+      id: saleId,
+      totalAmount: round2(totalAmount),
+      totalCost: round2(totalCost),
+      totalProfit: round2(totalAmount - totalCost),
+      itemCount,
+      createdAt: now,
+    },
+    warnings,
+  };
+}
+
+/** Bugünün (yerel takvim günü) ciro, kâr ve satış adedini döner. */
+export async function sqliteGetTodaySalesStats(): Promise<TodaySalesStats> {
+  const db = await getDatabase();
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  const rows = await db.getAllAsync<{
+    totalAmount: number;
+    totalProfit: number;
+    itemCount: number;
+    createdAt: string;
+  }>(
+    'SELECT total_amount AS totalAmount, total_profit AS totalProfit, item_count AS itemCount, created_at AS createdAt FROM sales',
+  );
+  let revenue = 0;
+  let profit = 0;
+  let itemCount = 0;
+  let saleCount = 0;
+  for (const row of rows) {
+    const t = new Date(row.createdAt).getTime();
+    if (Number.isNaN(t) || t < start.getTime() || t >= end.getTime()) continue;
+    revenue += row.totalAmount ?? 0;
+    profit += row.totalProfit ?? 0;
+    itemCount += row.itemCount ?? 0;
+    saleCount += 1;
+  }
+  return {
+    revenue: round2(revenue),
+    profit: round2(profit),
+    saleCount,
+    itemCount,
+  };
+}
+
+export async function sqliteLoadSales(): Promise<SaleRecord[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: string;
+    totalAmount: number;
+    totalCost: number;
+    totalProfit: number;
+    itemCount: number;
+    createdAt: string;
+  }>(
+    'SELECT id, total_amount AS totalAmount, total_cost AS totalCost, total_profit AS totalProfit, item_count AS itemCount, created_at AS createdAt FROM sales ORDER BY created_at ASC',
+  );
+  return rows;
+}
+
+export async function sqliteLoadSaleItems(): Promise<SaleItemRecord[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: string;
+    saleId: string;
+    productId: string;
+    productName: string;
+    barcode: string;
+    quantity: number;
+    unitPrice: number;
+    unitCost: number;
+    lineTotal: number;
+  }>(
+    'SELECT id, sale_id AS saleId, product_id AS productId, product_name AS productName, barcode, quantity, unit_price AS unitPrice, unit_cost AS unitCost, line_total AS lineTotal FROM sale_items ORDER BY rowid ASC',
+  );
+  return rows;
+}
+
+/* ------------------------------------------------------------------ */
+/* Rakip fiyatları (kullanıcının girdiği gerçek fiyatlar)              */
+/* ------------------------------------------------------------------ */
+
+const COMPETITOR_PRICE_COLUMNS =
+  'id, product_id AS productId, barcode, market_name AS marketName, ' +
+  'market_id AS marketId, source, price, updated_at AS updatedAt';
+
+interface CompetitorPriceRow {
+  id: string;
+  productId: string;
+  barcode: string;
+  marketName: string;
+  marketId: string | null;
+  source: string | null;
+  price: number;
+  updatedAt: string;
+}
+
+function competitorPriceFromRow(row: CompetitorPriceRow): CompetitorPriceRecord {
+  return {
+    id: row.id,
+    productId: row.productId,
+    barcode: row.barcode,
+    marketName: row.marketName,
+    marketId: row.marketId ?? '',
+    source:
+      row.source === 'api' || row.source === 'mock' ? row.source : 'local',
+    price: row.price,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export async function sqliteLoadCompetitorPrices(): Promise<CompetitorPriceRecord[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<CompetitorPriceRow>(
+    `SELECT ${COMPETITOR_PRICE_COLUMNS} FROM competitor_prices ORDER BY market_name ASC, rowid ASC`,
+  );
+  return rows.map(competitorPriceFromRow);
+}
+
+export async function sqliteLoadCompetitorPricesForProduct(
+  productId: string,
+): Promise<CompetitorPriceRecord[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<CompetitorPriceRow>(
+    `SELECT ${COMPETITOR_PRICE_COLUMNS} FROM competitor_prices WHERE product_id = ? ORDER BY price ASC, market_name ASC`,
+    productId,
+  );
+  return rows.map(competitorPriceFromRow);
+}
+
+export interface UpsertCompetitorPriceInput {
+  id?: string;
+  productId: string;
+  barcode: string;
+  marketName: string;
+  /** Bilinen market kimliği (apiId); verilirse market_id sütununa yazılır. */
+  marketId?: string;
+  /** Verilmezse 'local' (elle girilen fiyat) varsayılır. */
+  source?: CompetitorPriceSource;
+  price: number;
+  /** Verilirse updated_at olarak kullanılır (canlı API'nin indexTime'ı). */
+  updatedAt?: string;
+}
+
+async function upsertCompetitorPriceRow(
+  db: SQLite.SQLiteDatabase,
+  input: UpsertCompetitorPriceInput,
+): Promise<CompetitorPriceRecord> {
+  const marketName = input.marketName.trim();
+  if (!marketName) throw new Error('Market adı boş olamaz.');
+  if (!Number.isFinite(input.price) || input.price <= 0) {
+    throw new Error('Geçerli bir fiyat gir.');
+  }
+  const now = input.updatedAt?.trim() ? input.updatedAt : new Date().toISOString();
+  const source = input.source ?? 'local';
+  const marketId = input.marketId?.trim() ?? '';
+  const price = round2(input.price);
+  const existing = await db.getFirstAsync<{ id: string; market_name: string; marketId: string | null }>(
+    'SELECT id, market_name, market_id AS marketId FROM competitor_prices ' +
+      'WHERE product_id = ? AND (lower(market_name) = lower(?) OR (market_id <> \'\' AND lower(market_id) = lower(?))) LIMIT 1',
+    input.productId,
+    marketName,
+    marketId,
+  );
+  if (input.id) {
+    const result = await db.runAsync(
+      'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, barcode = ?, updated_at = ? WHERE id = ?',
+      marketName,
+      marketId,
+      source,
+      price,
+      input.barcode,
+      now,
+      input.id,
+    );
+    if (result.changes === 0) throw new Error('Rakip fiyatı bulunamadı.');
+    return {
+      id: input.id,
+      productId: input.productId,
+      barcode: input.barcode,
+      marketName,
+      marketId,
+      source,
+      price,
+      updatedAt: now,
+    };
+  }
+  if (existing) {
+    await db.runAsync(
+      'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, barcode = ?, updated_at = ? WHERE id = ?',
+      marketName,
+      marketId || existing.marketId || '',
+      source,
+      price,
+      input.barcode,
+      now,
+      existing.id,
+    );
+    return {
+      id: existing.id,
+      productId: input.productId,
+      barcode: input.barcode,
+      marketName,
+      marketId: marketId || existing.marketId || '',
+      source,
+      price,
+      updatedAt: now,
+    };
+  }
+  const id = makeId('cp');
+  await db.runAsync(
+    'INSERT INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    id,
+    input.productId,
+    input.barcode,
+    marketName,
+    marketId,
+    source,
+    price,
+    now,
+  );
+  return {
+    id,
+    productId: input.productId,
+    barcode: input.barcode,
+    marketName,
+    marketId,
+    source,
+    price,
+    updatedAt: now,
+  };
+}
+
+export async function sqliteUpsertCompetitorPrice(
+  input: UpsertCompetitorPriceInput,
+): Promise<CompetitorPriceRecord> {
+  const db = await getDatabase();
+  return upsertCompetitorPriceRow(db, input);
+}
+
+/** Birden çok rakip fiyatını tek transaction içinde yazar (canlı önbellek). */
+export async function sqliteUpsertCompetitorPricesBatch(
+  inputs: UpsertCompetitorPriceInput[],
+): Promise<CompetitorPriceRecord[]> {
+  if (inputs.length === 0) return [];
+  const db = await getDatabase();
+  const saved: CompetitorPriceRecord[] = [];
+  await db.withTransactionAsync(async () => {
+    for (const input of inputs) {
+      saved.push(await upsertCompetitorPriceRow(db, input));
+    }
+  });
+  return saved;
+}
+
+export async function sqliteDeleteCompetitorPrice(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM competitor_prices WHERE id = ?', id);
 }
 
 

@@ -1,8 +1,9 @@
 import { Boxes, ChevronRight } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Product } from '../types';
+import type { MarketPrice, Product } from '../types';
 import { colors, radius, shadowCard, spacing } from '../theme/theme';
 import { calcProfit, formatAmount, formatPercent, formatTL } from '../utils/money';
+import { MarketPriceBadges } from './MarketPriceBadges';
 import { ProductImage } from './ProductImage';
 
 function MarginBadge({ product }: { product: Product }) {
@@ -31,9 +32,11 @@ function MarginBadge({ product }: { product: Product }) {
 export function ProductGridCard({
   product,
   onPress,
+  competitorPrices,
 }: {
   product: Product;
   onPress: () => void;
+  competitorPrices?: MarketPrice[] | null;
 }) {
   const lowStock = product.stockQuantity <= 5;
   return (
@@ -79,6 +82,7 @@ export function ProductGridCard({
           </Text>
         </View>
       </View>
+      <MarketPriceBadges product={product} prices={competitorPrices} />
     </Pressable>
   );
 }
@@ -86,9 +90,11 @@ export function ProductGridCard({
 export function ProductListCard({
   product,
   onPress,
+  competitorPrices,
 }: {
   product: Product;
   onPress: () => void;
+  competitorPrices?: MarketPrice[] | null;
 }) {
   const lowStock = product.stockQuantity <= 5;
   return (
@@ -120,6 +126,7 @@ export function ProductListCard({
             Stok: {formatAmount(product.stockQuantity)} {product.unit}
           </Text>
         </View>
+        <MarketPriceBadges product={product} prices={competitorPrices} />
       </View>
       <View style={styles.listRight}>
         <Text style={styles.listPrice}>{formatTL(product.salePrice)}</Text>
@@ -133,9 +140,11 @@ export function ProductListCard({
 export function ProductMiniCard({
   product,
   onPress,
+  competitorPrices,
 }: {
   product: Product;
   onPress: () => void;
+  competitorPrices?: MarketPrice[] | null;
 }) {
   return (
     <Pressable
@@ -156,6 +165,7 @@ export function ProductMiniCard({
         {product.unit || product.category}
       </Text>
       <Text style={styles.miniPrice}>{formatTL(product.salePrice)}</Text>
+      <MarketPriceBadges product={product} prices={competitorPrices} />
     </Pressable>
   );
 }
