@@ -26,7 +26,15 @@ const TABS: TabMeta[] = [
 
 interface TabBarProps {
   state: { index: number; routes: { name: string; key: string }[] };
-  navigation: {
+  emitter?: {
+    emit: (event: {
+      type: 'tabPress';
+      target: string;
+      canPreventDefault?: boolean;
+    }) => { defaultPrevented?: boolean };
+  };
+  navigateToTab?: (name: string) => void;
+  navigation?: {
     navigate: (name: string) => void;
     emit: (event: {
       type: 'tabPress';
@@ -36,7 +44,7 @@ interface TabBarProps {
   };
 }
 
-function CustomTabBar({ state, navigation }: TabBarProps) {
+function CustomTabBar({ state, emitter, navigateToTab, navigation }: TabBarProps) {
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -59,13 +67,18 @@ function CustomTabBar({ state, navigation }: TabBarProps) {
             <Pressable
               key={route.key}
               onPress={() => {
-                const event = navigation.emit({
+                const emitFn = emitter?.emit ?? navigation?.emit;
+                const event = emitFn?.({
                   type: 'tabPress',
                   target: route.key,
                   canPreventDefault: true,
                 });
-                if (!focused && !event.defaultPrevented) {
-                  navigation.navigate(route.name);
+                if (!focused && !event?.defaultPrevented) {
+                  if (navigateToTab) {
+                    navigateToTab(route.name);
+                  } else {
+                    navigation?.navigate(route.name);
+                  }
                 }
               }}
               style={({ pressed }) => [
