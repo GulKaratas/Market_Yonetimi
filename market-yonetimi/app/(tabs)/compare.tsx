@@ -310,7 +310,15 @@ export default function CompareScreen() {
                   ]}
                   accessibilityRole="button"
                 >
-                  <ProductImage uri={product.imageUrl} width={42} height={42} borderRadius={radius.sm} iconSize={17} />
+                  <ProductImage
+                    uri={product.imageUrl}
+                    name={product.name}
+                    category={product.category}
+                    width={42}
+                    height={42}
+                    borderRadius={radius.sm}
+                    iconSize={17}
+                  />
                   <View style={styles.flex1}>
                     <Text style={styles.resultName} numberOfLines={1}>
                       {product.name}
@@ -355,7 +363,15 @@ export default function CompareScreen() {
         ) : selected ? (
           <>
             <View style={[styles.productCard, shadowCard]}>
-              <ProductImage uri={selected.imageUrl} width={66} height={66} borderRadius={radius.md} iconSize={24} />
+              <ProductImage
+                uri={selected.imageUrl}
+                name={selected.name}
+                category={selected.category}
+                width={66}
+                height={66}
+                borderRadius={radius.md}
+                iconSize={24}
+              />
               <View style={styles.flex1}>
                 <Text style={styles.productName} numberOfLines={2}>
                   {selected.name}

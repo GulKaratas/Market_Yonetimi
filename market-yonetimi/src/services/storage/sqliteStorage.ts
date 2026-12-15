@@ -431,6 +431,26 @@ export async function sqliteUpdateProduct(
   });
 }
 
+/** Ürünün fotoğrafı yoksa arka planda bulunan URL'yi kaydeder. */
+export async function sqliteUpdateProductImageIfEmpty(
+  productId: string,
+  imageUrl: string,
+): Promise<boolean> {
+  const cleanUrl = imageUrl.trim();
+  if (!cleanUrl) return false;
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+  const result = await db.runAsync(
+    `UPDATE products
+     SET image_url = ?, updated_at = ?
+     WHERE id = ? AND (image_url IS NULL OR TRIM(image_url) = '')`,
+    cleanUrl,
+    now,
+    productId,
+  );
+  return result.changes > 0;
+}
+
 /** Ürünü, fiyat geçmişini ve favori kaydını tek transaction içinde siler. */
 export async function sqliteDeleteProduct(id: string): Promise<void> {
   const db = await getDatabase();

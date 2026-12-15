@@ -19,6 +19,7 @@ import {
 import {
   sqliteDeleteCompetitorPrice,
   sqliteLoadCompetitorPricesForProduct,
+  sqliteUpdateProductImageIfEmpty,
   sqliteUpsertCompetitorPrice,
   sqliteUpsertCompetitorPricesBatch,
   type CompetitorPriceRecord,
@@ -157,6 +158,7 @@ interface LiveSearchCandidate {
   id?: unknown;
   title?: unknown;
   brand?: unknown;
+  imageUrl?: unknown;
   refinedVolumeOrWeight?: unknown;
   productDepotInfoList?: unknown;
 }
@@ -170,6 +172,7 @@ export interface LivePriceFetchResult {
   keywords: string;
   matchedTitle?: string;
   matchedBrand?: string;
+  imageUrl?: string;
   /** fromApi false ise nedeni ('no-match' | hata metni). */
   error?: string;
 }
@@ -411,6 +414,18 @@ export async function fetchLiveMarketPrices(
     };
   }
 
+  let savedImageUrl: string | undefined;
+  const candidateImage =
+    typeof best.imageUrl === 'string' && /^https?:\/\//i.test(best.imageUrl.trim())
+      ? best.imageUrl.trim()
+      : undefined;
+  if (candidateImage && (!product.imageUrl || !product.imageUrl.trim())) {
+    const updated = await sqliteUpdateProductImageIfEmpty(product.id, candidateImage).catch(
+      () => false,
+    );
+    if (updated) savedImageUrl = candidateImage;
+  }
+
   return {
     productId: product.id,
     prices: await cached(),
@@ -418,6 +433,7 @@ export async function fetchLiveMarketPrices(
     keywords,
     matchedTitle: typeof best.title === 'string' ? best.title : undefined,
     matchedBrand: typeof best.brand === 'string' ? best.brand : undefined,
+    imageUrl: savedImageUrl,
   };
 }
 

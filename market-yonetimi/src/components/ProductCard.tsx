@@ -51,7 +51,14 @@ export function ProductGridCard({
       accessibilityLabel={`${product.name}, ${formatTL(product.salePrice)}`}
     >
       <View>
-        <ProductImage uri={product.imageUrl} height={112} borderRadius={radius.md} iconSize={26} />
+        <ProductImage
+          uri={product.imageUrl}
+          name={product.name}
+          category={product.category}
+          height={112}
+          borderRadius={radius.md}
+          iconSize={28}
+        />
         <View style={styles.marginBadgeWrap}>
           <MarginBadge product={product} />
         </View>
@@ -108,7 +115,15 @@ export function ProductListCard({
       accessibilityRole="button"
       accessibilityLabel={`${product.name}, ${formatTL(product.salePrice)}`}
     >
-      <ProductImage uri={product.imageUrl} width={56} height={64} borderRadius={radius.md} iconSize={22} />
+      <ProductImage
+        uri={product.imageUrl}
+        name={product.name}
+        category={product.category}
+        width={56}
+        height={64}
+        borderRadius={radius.md}
+        iconSize={22}
+      />
       <View style={styles.listMiddle}>
         <Text style={styles.listName} numberOfLines={1}>
           {product.name}
@@ -157,7 +172,14 @@ export function ProductMiniCard({
       accessibilityRole="button"
       accessibilityLabel={product.name}
     >
-      <ProductImage uri={product.imageUrl} height={92} borderRadius={radius.md} iconSize={22} />
+      <ProductImage
+        uri={product.imageUrl}
+        name={product.name}
+        category={product.category}
+        height={92}
+        borderRadius={radius.md}
+        iconSize={24}
+      />
       <Text style={styles.miniName} numberOfLines={2}>
         {product.name}
       </Text>

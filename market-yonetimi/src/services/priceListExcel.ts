@@ -55,8 +55,9 @@ function decodeEntities(text: string): string {
 }
 
 function attr(tag: string, name: string): string {
-  const match = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(tag);
-  return match ? decodeEntities(match[1]) : '';
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+  return match ? decodeEntities(match[1] ?? match[2] ?? '') : '';
 }
 
 /** XML (<t>…) içindeki metin düğümlerini birleştirir. */
@@ -82,7 +83,9 @@ function numberToCellString(raw: string): string {
   const value = Number(raw);
   if (!Number.isFinite(value)) return raw.trim();
   if (Number.isInteger(value) && Math.abs(value) < 1e15) return String(value);
-  return String(value);
+  // Excel XML'deki ham ondalık sayılar (ör. 40.804 -> 40.8) 3 basamaklı
+  // olduğu için Türkçe binlik ayırıcı (40.804) sanılmasın diye 2 haneye yuvarla.
+  return String(Math.round(value * 100) / 100);
 }
 
 type SparseGrid = Map<number, Map<number, string>>;
@@ -163,13 +166,15 @@ function resolveSheetRefs(files: Record<string, Uint8Array>): SheetRef[] {
       }
     }
     const workbookXml = decodeXmlBytes(workbookBytes);
-    for (const match of workbookXml.matchAll(/<sheet\b([^>]*)\/>/g)) {
+    for (const match of workbookXml.matchAll(/<sheet\b([^>]*?)(?:\/>|>[\s\S]*?<\/sheet>)/g)) {
       const rid = attr(match[1], 'r:id') || attr(match[1], 'id');
       const target = rels.get(rid) ?? '';
       if (!target) continue;
-      let path = target.replace(/^\//, '');
+      let path = target.replace(/^\/+/, '').replace(/^(\.\.\/)+/, '');
       if (!path.startsWith('xl/')) path = `xl/${path}`;
-      refs.push({ name: attr(match[1], 'name') || path, path });
+      if (files[path]) {
+        refs.push({ name: attr(match[1], 'name') || path, path });
+      }
     }
   }
   if (refs.length === 0) {

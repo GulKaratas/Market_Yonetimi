@@ -28,7 +28,11 @@ interface TabBarProps {
   state: { index: number; routes: { name: string; key: string }[] };
   navigation: {
     navigate: (name: string) => void;
-    emit: (event: { type: string; target: string }) => void;
+    emit: (event: {
+      type: 'tabPress';
+      target: string;
+      canPreventDefault?: boolean;
+    }) => { defaultPrevented?: boolean };
   };
 }
 
@@ -38,7 +42,7 @@ function CustomTabBar({ state, navigation }: TabBarProps) {
     <View
       style={[
         styles.host,
-        { paddingBottom: Math.max(insets.bottom, spacing.sm), pointerEvents: 'box-none' as const },
+        { paddingBottom: Math.max(insets.bottom, spacing.sm) },
       ]}
       pointerEvents="box-none"
     >
@@ -55,8 +59,14 @@ function CustomTabBar({ state, navigation }: TabBarProps) {
             <Pressable
               key={route.key}
               onPress={() => {
-                navigation.emit({ type: 'tabPress', target: route.key });
-                navigation.navigate(route.name);
+                const event = navigation.emit({
+                  type: 'tabPress',
+                  target: route.key,
+                  canPreventDefault: true,
+                });
+                if (!focused && !event.defaultPrevented) {
+                  navigation.navigate(route.name);
+                }
               }}
               style={({ pressed }) => [
                 styles.tabButton,

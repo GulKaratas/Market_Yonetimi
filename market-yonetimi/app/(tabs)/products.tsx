@@ -18,7 +18,6 @@ import {
   FlatList,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -55,7 +54,7 @@ const SORT_OPTIONS: { value: ProductSort; label: string }[] = [
 export default function ProductsScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ q?: string; focus?: string; favorites?: string }>();
-  const { products, hydrated, favoriteIds } = useStore();
+  const { products, hydrated, favoriteIds, refresh } = useStore();
   const toast = useToast();
   const pulse = usePulse();
   const [priceTick, setPriceTick] = useState(0);
@@ -70,6 +69,8 @@ export default function ProductsScreen() {
   const [sort, setSort] = useState<ProductSort>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [sortOpen, setSortOpen] = useState(false);
+  const [categoriesExpanded, setCategoriesExpanded] = useState(false);
+  const [brandsExpanded, setBrandsExpanded] = useState(false);
   const searchRef = useRef<{ focus: () => void } | null>(null);
 
   useEffect(() => {
@@ -131,6 +132,7 @@ export default function ProductsScreen() {
       });
       setPriceTick((tick) => tick + 1);
       if (summary.updatedCount > 0) {
+        await refresh().catch(() => undefined);
         toast(
           `${summary.updatedCount}/${summary.total} ürünün BİM, A101, Tarım Kredi ve Migros canlı fiyatları güncellendi`,
           'success',
@@ -193,19 +195,17 @@ export default function ProductsScreen() {
           trailing={
             <SearchTrailingButton
               icon={ScanBarcode}
-              onPress={() => router.push('/(tabs)/scan')}
+              onPress={() => router.navigate('/(tabs)/scan')}
               accessibilityLabel="Barkod okut"
             />
           }
         />
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipsRow}
-          style={styles.chipsScroller}
-        >
-          {categories.map((cat) => (
+        <View style={styles.chipsWrap}>
+          {(categoriesExpanded || categories.length <= 7
+            ? categories
+            : categories.filter((cat, idx) => idx < 6 || cat === category)
+          ).map((cat) => (
             <Chip
               key={cat}
               label={cat}
@@ -213,20 +213,26 @@ export default function ProductsScreen() {
               onPress={() => setCategory(cat)}
             />
           ))}
-        </ScrollView>
+          {categories.length > 7 ? (
+            <Chip
+              label={categoriesExpanded ? 'Daralt' : `Tüm Kategoriler (${categories.length - 1})`}
+              selected={false}
+              onPress={() => setCategoriesExpanded((v) => !v)}
+            />
+          ) : null}
+        </View>
 
         {brands.length > 1 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.brandChipsRow}
-          >
+          <View style={styles.brandChipsWrap}>
             <Chip
               label="Tüm markalar"
               selected={brand === ALL_FILTER}
               onPress={() => setBrand(ALL_FILTER)}
             />
-            {brands.map((item) => (
+            {(brandsExpanded || brands.length <= 5
+              ? brands
+              : brands.filter((item, idx) => idx < 4 || item === brand)
+            ).map((item) => (
               <Chip
                 key={item}
                 label={item}
@@ -234,7 +240,14 @@ export default function ProductsScreen() {
                 onPress={() => setBrand(item)}
               />
             ))}
-          </ScrollView>
+            {brands.length > 5 ? (
+              <Chip
+                label={brandsExpanded ? 'Markaları Gizle' : `+${brands.length - 4} Marka`}
+                selected={false}
+                onPress={() => setBrandsExpanded((v) => !v)}
+              />
+            ) : null}
+          </View>
         ) : null}
 
         <Pressable
@@ -488,9 +501,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   toggleButtonActive: { backgroundColor: colors.primarySoft },
-  chipsScroller: { marginTop: spacing.md, marginHorizontal: -spacing.lg },
-  chipsRow: { gap: spacing.sm, paddingHorizontal: spacing.lg },
-  brandChipsRow: { gap: spacing.sm, marginTop: spacing.sm, paddingRight: spacing.sm },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginTop: spacing.md,
+  },
+  brandChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+  },
   resultRow: {
     flexDirection: 'row',
     alignItems: 'center',

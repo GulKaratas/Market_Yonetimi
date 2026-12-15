@@ -210,14 +210,29 @@ function headerField(cell: string): TableField | null {
   const key = foldText(cell).replace(/[^a-z0-9]/g, '');
   if (!key) return null;
   if (isExplicitBarcodeHeader(cell)) return 'barcode';
-  // Satış önce: "KDV Dahil Satış Fiyatı" alış sanılmamalı.
-  if (key.includes('satis') || key.includes('perakende') || key.includes('azami')) {
+  // KDV Oranı, kar, marj, gramaj, koli içi gibi sütunlar fiyat/ad sanılmamalı.
+  if (
+    key.includes('oran') ||
+    key === 'kdv' ||
+    key === 'kdvorani' ||
+    key.includes('gramaj') ||
+    key.includes('agirlik') ||
+    key.includes('koli') ||
+    key === 'birim' ||
+    key === 'kar' ||
+    key === 'kartl' ||
+    key === 'marj'
+  ) {
+    return null;
+  }
+  // Satış önce: "KDV Dahil Satış Fiyatı" / "Azami Satış Fiyatı" alış sanılmamalı.
+  if (key.includes('satis') || key.includes('perakende') && !key.includes('alis') || key.includes('azami')) {
     return 'salePrice';
   }
-  if (key.includes('alis') || key.includes('maliyet')) return 'purchasePrice';
-  // Toptancı bültenlerinde alış fiyatı çoğu kez yalnızca "KDV Dahil (Adet)"
-  // başlığıyla verilir (SEHER GIDA biçimi).
-  if (key.includes('kdv')) return 'purchasePrice';
+  if (key.includes('alis') || key.includes('maliyet') || key.includes('kdvdahil')) {
+    return 'purchasePrice';
+  }
+  if (key.includes('kdvharic')) return 'purchasePrice';
   if (key.includes('fiyat')) return 'salePrice';
   if (key.includes('kategori')) return 'category';
   if (key.includes('marka') || key === 'brand' || key === 'uretici') return 'brand';
@@ -225,9 +240,16 @@ function headerField(cell: string): TableField | null {
   // varsa rowsFromTable bunu eler (bkz. explicit barkod üstünlüğü).
   if (key.endsWith('kodu') || key === 'kod' || key === 'stokkodu') return 'barcode';
   if (
-    key.includes('urun') || key.includes('malzeme') || key === 'kalem' ||
-    key === 'aciklama' || key === 'isim' || key === 'name' || key === 'product' ||
-    key === 'productname' || key === 'urunadi'
+    key === 'urunadi' ||
+    key === 'urunismi' ||
+    key === 'productname' ||
+    key === 'name' ||
+    key === 'product' ||
+    key === 'isim' ||
+    key === 'aciklama' ||
+    key === 'kalem' ||
+    key.includes('malzeme') ||
+    (key.includes('urun') && !key.includes('gram') && !key.includes('kod'))
   ) {
     return 'name';
   }
@@ -252,28 +274,64 @@ export interface RowsFromTableOptions {
   fillCategoryDown?: boolean;
 }
 
-/** Çok satırlı başlıklı tablolarda başlık satırını bulur (ilk ~12 satır). */
+/** Çok satırlı başlıklı tablolarda başlık satırını bulur (ilk ~20 satır). */
 function findHeaderRow(cleaned: string[][]): number {
-  const limit = Math.min(cleaned.length, 12);
+  const limit = Math.min(cleaned.length, 20);
+  let bestRow = -1;
+  let bestScore = 0;
   for (let i = 0; i < limit; i += 1) {
-    const fields = cleaned[i].map(headerField);
-    const recognized = fields.filter(Boolean).length;
-    const hasAnchor = fields.some(
-      (f) => f === 'name' || f === 'barcode' || f === 'purchasePrice' || f === 'salePrice',
+    const row = cleaned[i];
+    const fields = row.map(headerField);
+    const distinctFields = new Set(fields.filter((f): f is TableField => Boolean(f)));
+    // Birleşik başlık bandı (aynı metnin 10+ sütuna yayılması) tek sütun sayılır.
+    const distinctTexts = new Set(
+      row
+        .map((c, idx) => (fields[idx] ? foldText(c) : ''))
+        .filter(Boolean),
     );
-    const hasPrice = fields.some((f) => f === 'purchasePrice' || f === 'salePrice');
-    if (recognized >= 2 && hasAnchor && (hasPrice || fields.includes('name'))) {
-      return i;
+    const hasName = distinctFields.has('name');
+    const hasBarcode = distinctFields.has('barcode');
+    const hasPrice = distinctFields.has('purchasePrice') || distinctFields.has('salePrice');
+    if (distinctFields.size >= 2 && distinctTexts.size >= 2 && (hasName || hasBarcode)) {
+      const score =
+        distinctFields.size * 10 +
+        (hasName ? 5 : 0) +
+        (hasBarcode ? 4 : 0) +
+        (hasPrice ? 4 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestRow = i;
+      }
     }
     if (
-      recognized >= 1 &&
+      bestRow < 0 &&
+      distinctFields.size >= 1 &&
       i === 0 &&
       (fields[0] === 'salePrice' || fields[0] === 'purchasePrice')
     ) {
-      return i;
+      bestRow = i;
     }
   }
-  return -1;
+  return bestRow;
+}
+
+function isSubHeaderRow(row: string[]): boolean {
+  const nonEmpty = row.map((c) => c.trim()).filter(Boolean);
+  if (nonEmpty.length === 0) return true;
+  // Veri satırında barkod veya pozitif fiyat varsa alt başlık değildir.
+  const hasBarcode = nonEmpty.some(isBarcodeLike);
+  if (hasBarcode) return false;
+  return nonEmpty.some((cell) => {
+    const key = foldText(cell).replace(/[^a-z0-9]/g, '');
+    return (
+      key.includes('kdv') ||
+      key.includes('adet') ||
+      key.includes('birim') ||
+      key.includes('tl') ||
+      key.includes('isk') ||
+      key.includes('destek')
+    );
+  });
 }
 
 export function rowsFromTable(
@@ -290,11 +348,34 @@ export function rowsFromTable(
   let dataStart = firstDataRow;
   const headerRowIndex = findHeaderRow(cleaned);
   if (headerRowIndex >= 0) {
-    const headerCells = cleaned[headerRowIndex];
+    // Çok satırlı başlıkları (ör. "Perakendeci Net Alış Fiyatı" + altında
+    // "KDV Dahil (Adet)") birleştir; alt satırda "KDV Dahil" varsa onu seç.
+    let lastHeaderRow = headerRowIndex;
+    while (
+      lastHeaderRow + 1 < Math.min(cleaned.length, headerRowIndex + 4) &&
+      isSubHeaderRow(cleaned[lastHeaderRow + 1])
+    ) {
+      lastHeaderRow += 1;
+    }
+    const maxCols = Math.max(
+      ...cleaned.slice(headerRowIndex, lastHeaderRow + 1).map((r) => r.length),
+      0,
+    );
+    const headerCells = Array.from({ length: maxCols }, (_, col) =>
+      cleaned
+        .slice(headerRowIndex, lastHeaderRow + 1)
+        .map((r) => r[col] ?? '')
+        .filter(Boolean)
+        .join(' '),
+    );
     const fields = headerCells.map(headerField);
     // Açık "Barkod" başlığı varsa düz "Kod" sütunu barkod sayılmaz
     // (SEHER GIDA’daki iç ürün kodu gibi).
     const explicitBarcodeIndex = headerCells.findIndex(isExplicitBarcodeHeader);
+    const kdvDahilPurchaseIndex = headerCells.findIndex((cell) => {
+      const k = foldText(cell).replace(/[^a-z0-9]/g, '');
+      return k.includes('kdvdahil') && !k.includes('satis') && !k.includes('azami');
+    });
     const used = new Set<TableField>();
     columnFor = fields.map((field, index) => {
       if (!field || used.has(field)) return null;
@@ -305,10 +386,17 @@ export function rowsFromTable(
       ) {
         return null;
       }
+      if (
+        field === 'purchasePrice' &&
+        kdvDahilPurchaseIndex >= 0 &&
+        index !== kdvDahilPurchaseIndex
+      ) {
+        return null;
+      }
       used.add(field);
       return field;
     });
-    dataStart = headerRowIndex + 1;
+    dataStart = lastHeaderRow + 1;
   }
 
   if (!columnFor) {
@@ -390,14 +478,14 @@ function detectColumnsHeuristically(body: string[][]): (TableField | null)[] {
 
   const columns: (TableField | null)[] = Array(columnCount).fill(null);
   let barcodeCol = -1;
-  let barcodeBest = 0.8;
+  let barcodeBest = 0.45;
   for (let c = 0; c < columnCount; c += 1) {
     if (barcodeRatio[c] >= barcodeBest) { barcodeBest = barcodeRatio[c]; barcodeCol = c; }
   }
   if (barcodeCol >= 0) columns[barcodeCol] = 'barcode';
 
   const priceCols = Array.from({ length: columnCount }, (_, c) => c)
-    .filter((c) => c !== barcodeCol && priceRatio[c] >= 0.8);
+    .filter((c) => c !== barcodeCol && priceRatio[c] >= 0.45);
   if (priceCols.length >= 2) {
     columns[priceCols[0]] = 'purchasePrice';
     columns[priceCols[1]] = 'salePrice';

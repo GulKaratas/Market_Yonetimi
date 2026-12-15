@@ -362,18 +362,20 @@ export default function DashboardScreen() {
           </View>
         ) : null}
 
-        <Pressable
-          onPress={() =>
-            router.push({ pathname: '/(tabs)/products', params: { focus: '1' } })
-          }
-          style={({ pressed }) => [styles.searchMock, { opacity: pressed ? 0.9 : 1 }]}
-          accessibilityRole="search"
-          accessibilityLabel="Ürün arama"
-        >
-          <Search size={19} color={colors.muted} strokeWidth={2.2} />
-          <Text style={styles.searchMockText}>Ürün ara veya barkod girin…</Text>
+        <View style={styles.searchMock}>
           <Pressable
-            onPress={() => router.push('/(tabs)/scan')}
+            onPress={() =>
+              router.navigate({ pathname: '/(tabs)/products', params: { focus: '1' } })
+            }
+            style={({ pressed }) => [styles.searchMockTrigger, { opacity: pressed ? 0.85 : 1 }]}
+            accessibilityRole="search"
+            accessibilityLabel="Ürün arama"
+          >
+            <Search size={19} color={colors.muted} strokeWidth={2.2} />
+            <Text style={styles.searchMockText}>Ürün ara veya barkod girin…</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.navigate('/(tabs)/scan')}
             style={({ pressed }) => [
               styles.searchScanChip,
               { opacity: pressed ? 0.75 : 1 },
@@ -383,10 +385,10 @@ export default function DashboardScreen() {
           >
             <ScanBarcode size={18} color={colors.primary} strokeWidth={2.2} />
           </Pressable>
-        </Pressable>
+        </View>
 
         <Pressable
-          onPress={() => router.push('/(tabs)/scan')}
+          onPress={() => router.navigate('/(tabs)/scan')}
           style={({ pressed }) => [
             styles.scanButton,
             { opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] },
@@ -415,7 +417,7 @@ export default function DashboardScreen() {
 
         <View style={styles.statsRow}>
           <Pressable
-            onPress={() => router.push({ pathname: '/(tabs)/products', params: { favorites: '1' } })}
+            onPress={() => router.navigate({ pathname: '/(tabs)/products', params: { favorites: '1' } })}
             style={({ pressed }) => [styles.statWrap, { opacity: pressed ? 0.88 : 1 }]}
             accessibilityRole="button"
             accessibilityLabel={`Favori ürünler, ${favoriteIds.length} ürün`}
@@ -428,7 +430,7 @@ export default function DashboardScreen() {
             />
           </Pressable>
           <Pressable
-            onPress={() => router.push('/(tabs)/products')}
+            onPress={() => router.navigate('/(tabs)/products')}
             style={({ pressed }) => [styles.statWrap, { opacity: pressed ? 0.88 : 1 }]}
             accessibilityRole="button"
             accessibilityLabel={`Toplam stok ${formatAmount(stats.totalStock)}, ${stats.lowStockCount} kritik ürün`}
@@ -446,7 +448,7 @@ export default function DashboardScreen() {
             />
           </Pressable>
           <Pressable
-            onPress={() => router.push('/(tabs)/compare')}
+            onPress={() => router.navigate('/(tabs)/compare')}
             style={({ pressed }) => [styles.statWrap, { opacity: pressed ? 0.88 : 1 }]}
             accessibilityRole="button"
             accessibilityLabel={`Ortalama kâr oranı ${formatPercent(stats.avgMargin)}`}
@@ -462,7 +464,7 @@ export default function DashboardScreen() {
 
         {priceAlertCount > 0 ? (
           <Pressable
-            onPress={() => router.push('/(tabs)/compare')}
+            onPress={() => router.navigate('/(tabs)/compare')}
             style={({ pressed }) => [styles.insightCard, { opacity: pressed ? 0.92 : 1 }]}
             accessibilityRole="button"
           >
@@ -482,7 +484,7 @@ export default function DashboardScreen() {
           <SectionHeader
             title="Son Eklenen Ürünler"
             actionLabel="Tümünü Gör"
-            onAction={() => router.push('/(tabs)/products')}
+            onAction={() => router.navigate('/(tabs)/products')}
           />
           {recentProducts.length > 0 ? (
             <ScrollView
@@ -531,7 +533,15 @@ export default function DashboardScreen() {
                     ]}
                     accessibilityRole="button"
                   >
-                    <ProductImage uri={product.imageUrl} width={44} height={44} borderRadius={radius.md} iconSize={18} />
+                    <ProductImage
+                      uri={product.imageUrl}
+                      name={product.name}
+                      category={product.category}
+                      width={44}
+                      height={44}
+                      borderRadius={radius.md}
+                      iconSize={18}
+                    />
                     <View style={styles.flex1}>
                       <Text style={styles.changeName} numberOfLines={1}>
                         {product.name}
@@ -720,10 +730,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.lg,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.sm,
     height: 54,
     marginBottom: spacing.md,
     ...shadowCard,
+  },
+  searchMockTrigger: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    height: '100%',
   },
   searchMockText: { flex: 1, fontSize: 15, color: colors.muted },
   searchScanChip: {

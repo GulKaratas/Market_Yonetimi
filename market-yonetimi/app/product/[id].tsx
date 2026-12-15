@@ -237,6 +237,8 @@ export default function ProductDetailScreen() {
             <View style={styles.heroCircle} />
             <ProductImage
               uri={product.imageUrl}
+              name={product.name}
+              category={product.category}
               width={168}
               height={208}
               borderRadius={radius.lg}
