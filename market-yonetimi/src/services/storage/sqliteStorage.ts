@@ -120,6 +120,9 @@ CREATE TABLE IF NOT EXISTS competitor_prices (
   market_id TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'local',
   price REAL NOT NULL DEFAULT 0,
+  previous_price REAL,
+  discount INTEGER NOT NULL DEFAULT 0,
+  promotion_text TEXT,
   updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_products_barcode ON products (barcode);
@@ -156,6 +159,17 @@ async function migrateCompetitorPricesTable(db: SQLite.SQLiteDatabase): Promise<
     await db.runAsync(
       "ALTER TABLE competitor_prices ADD COLUMN source TEXT NOT NULL DEFAULT 'local'",
     );
+  }
+  if (!names.has('previous_price')) {
+    await db.runAsync('ALTER TABLE competitor_prices ADD COLUMN previous_price REAL');
+  }
+  if (!names.has('discount')) {
+    await db.runAsync(
+      'ALTER TABLE competitor_prices ADD COLUMN discount INTEGER NOT NULL DEFAULT 0',
+    );
+  }
+  if (!names.has('promotion_text')) {
+    await db.runAsync('ALTER TABLE competitor_prices ADD COLUMN promotion_text TEXT');
   }
 }
 
@@ -616,6 +630,9 @@ export interface CompetitorPriceRecord {
   /** 'api': canlı marketfiyati.org.tr önbelleği, 'local': elle girilmiş. */
   source: CompetitorPriceSource;
   price: number;
+  previousPrice?: number;
+  discount?: boolean;
+  promotionText?: string;
   updatedAt: string;
 }
 
@@ -898,7 +915,8 @@ export async function sqliteLoadSaleItems(): Promise<SaleItemRecord[]> {
 
 const COMPETITOR_PRICE_COLUMNS =
   'id, product_id AS productId, barcode, market_name AS marketName, ' +
-  'market_id AS marketId, source, price, updated_at AS updatedAt';
+  'market_id AS marketId, source, price, previous_price AS previousPrice, ' +
+  'discount, promotion_text AS promotionText, updated_at AS updatedAt';
 
 interface CompetitorPriceRow {
   id: string;
@@ -908,6 +926,9 @@ interface CompetitorPriceRow {
   marketId: string | null;
   source: string | null;
   price: number;
+  previousPrice: number | null;
+  discount: number | null;
+  promotionText: string | null;
   updatedAt: string;
 }
 
@@ -921,6 +942,12 @@ function competitorPriceFromRow(row: CompetitorPriceRow): CompetitorPriceRecord 
     source:
       row.source === 'api' || row.source === 'mock' ? row.source : 'local',
     price: row.price,
+    previousPrice:
+      row.previousPrice !== null && Number.isFinite(row.previousPrice)
+        ? row.previousPrice
+        : undefined,
+    discount: Boolean(row.discount),
+    promotionText: row.promotionText?.trim() ? row.promotionText.trim() : undefined,
     updatedAt: row.updatedAt,
   };
 }
@@ -954,6 +981,8 @@ export interface UpsertCompetitorPriceInput {
   /** Verilmezse 'local' (elle girilen fiyat) varsayılır. */
   source?: CompetitorPriceSource;
   price: number;
+  discount?: boolean;
+  promotionText?: string;
   /** Verilirse updated_at olarak kullanılır (canlı API'nin indexTime'ı). */
   updatedAt?: string;
 }
@@ -971,20 +1000,39 @@ async function upsertCompetitorPriceRow(
   const source = input.source ?? 'local';
   const marketId = input.marketId?.trim() ?? '';
   const price = round2(input.price);
-  const existing = await db.getFirstAsync<{ id: string; market_name: string; marketId: string | null }>(
-    'SELECT id, market_name, market_id AS marketId FROM competitor_prices ' +
+  const discountInt = input.discount ? 1 : 0;
+  const promotionText = input.promotionText?.trim() ? input.promotionText.trim() : null;
+  const existing = await db.getFirstAsync<{
+    id: string;
+    market_name: string;
+    marketId: string | null;
+    price: number;
+    previousPrice: number | null;
+  }>(
+    'SELECT id, market_name, market_id AS marketId, price, previous_price AS previousPrice FROM competitor_prices ' +
       'WHERE product_id = ? AND (lower(market_name) = lower(?) OR (market_id <> \'\' AND lower(market_id) = lower(?))) LIMIT 1',
     input.productId,
     marketName,
     marketId,
   );
   if (input.id) {
+    const prevRow = await db.getFirstAsync<{ price: number; previousPrice: number | null }>(
+      'SELECT price, previous_price AS previousPrice FROM competitor_prices WHERE id = ?',
+      input.id,
+    );
+    const nextPrev =
+      prevRow && round2(prevRow.price) !== price
+        ? round2(prevRow.price)
+        : prevRow?.previousPrice ?? null;
     const result = await db.runAsync(
-      'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, barcode = ?, updated_at = ? WHERE id = ?',
+      'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, previous_price = ?, discount = ?, promotion_text = ?, barcode = ?, updated_at = ? WHERE id = ?',
       marketName,
       marketId,
       source,
       price,
+      nextPrev,
+      discountInt,
+      promotionText,
       input.barcode,
       now,
       input.id,
@@ -998,16 +1046,26 @@ async function upsertCompetitorPriceRow(
       marketId,
       source,
       price,
+      previousPrice: nextPrev ?? undefined,
+      discount: Boolean(discountInt),
+      promotionText: promotionText ?? undefined,
       updatedAt: now,
     };
   }
   if (existing) {
+    const nextPrev =
+      round2(existing.price) !== price
+        ? round2(existing.price)
+        : existing.previousPrice ?? null;
     await db.runAsync(
-      'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, barcode = ?, updated_at = ? WHERE id = ?',
+      'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, previous_price = ?, discount = ?, promotion_text = ?, barcode = ?, updated_at = ? WHERE id = ?',
       marketName,
       marketId || existing.marketId || '',
       source,
       price,
+      nextPrev,
+      discountInt,
+      promotionText,
       input.barcode,
       now,
       existing.id,
@@ -1020,12 +1078,15 @@ async function upsertCompetitorPriceRow(
       marketId: marketId || existing.marketId || '',
       source,
       price,
+      previousPrice: nextPrev ?? undefined,
+      discount: Boolean(discountInt),
+      promotionText: promotionText ?? undefined,
       updatedAt: now,
     };
   }
   const id = makeId('cp');
   await db.runAsync(
-    'INSERT INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, previous_price, discount, promotion_text, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id,
     input.productId,
     input.barcode,
@@ -1033,6 +1094,9 @@ async function upsertCompetitorPriceRow(
     marketId,
     source,
     price,
+    null,
+    discountInt,
+    promotionText,
     now,
   );
   return {
@@ -1043,6 +1107,8 @@ async function upsertCompetitorPriceRow(
     marketId,
     source,
     price,
+    discount: Boolean(discountInt),
+    promotionText: promotionText ?? undefined,
     updatedAt: now,
   };
 }

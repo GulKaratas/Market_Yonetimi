@@ -15,7 +15,7 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -82,6 +82,7 @@ export default function ProductDetailScreen() {
 
   const [comparison, setComparison] = useState<PriceComparison | null>(null);
   const [liveBusy, setLiveBusy] = useState(false);
+  const autoFetchedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!product) return;
@@ -89,7 +90,24 @@ export default function ProductDetailScreen() {
     marketPriceService
       .fetchComparison(product, marketName)
       .then((result) => {
-        if (alive) setComparison(result);
+        if (!alive) return;
+        setComparison(result);
+        // Rakip fiyatı henüz yoksa ürün açıldığında otomatik canlı çek.
+        if (result.rows.length <= 1 && !autoFetchedRef.current.has(product.id)) {
+          autoFetchedRef.current.add(product.id);
+          setLiveBusy(true);
+          marketPriceService
+            .fetchLiveMarketPrices(product)
+            .then((res) => {
+              if (alive && res.fromApi) {
+                setComparison(buildComparison(product, marketName, res.prices));
+              }
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              if (alive) setLiveBusy(false);
+            });
+        }
       })
       .catch(() => undefined);
     return () => {

@@ -10,7 +10,7 @@ import {
   Trash2,
   Trophy,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -45,7 +45,7 @@ import { formatTL, parsePriceInput, round2, toInputString } from '../../src/util
 export default function CompareScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ productId?: string }>();
-  const { products, marketName, hydrated } = useStore();
+  const { products, marketName, hydrated, updateProduct } = useStore();
   const toast = useToast();
   const pulse = usePulse();
 
@@ -61,6 +61,10 @@ export default function CompareScreen() {
   const [priceInput, setPriceInput] = useState('');
   const [savingPrice, setSavingPrice] = useState(false);
   const [liveBusy, setLiveBusy] = useState(false);
+  const [ourEditOpen, setOurEditOpen] = useState(false);
+  const [ourPriceInput, setOurPriceInput] = useState('');
+  const [savingOurPrice, setSavingOurPrice] = useState(false);
+  const autoFetchedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (params.productId) setSelectedId(params.productId);
@@ -72,6 +76,8 @@ export default function CompareScreen() {
     setPriceInput('');
     setPresetMarket(COMPETITOR_MARKETS[0].name);
     setFormOpen(false);
+    setOurEditOpen(false);
+    setOurPriceInput('');
   }, [selectedId]);
 
   useEffect(() => {
@@ -92,9 +98,24 @@ export default function CompareScreen() {
     setLoading(true);
     fetchComparison(selected, marketName)
       .then((data) => {
-        if (!cancelled) {
-          setComparison(data);
-          setLoading(false);
+        if (cancelled) return;
+        setComparison(data);
+        setLoading(false);
+        // Rakip fiyatı henüz yoksa otomatik olarak marketfiyati.org.tr'den canlı çek.
+        if (data.rows.length <= 1 && !autoFetchedRef.current.has(selected.id)) {
+          autoFetchedRef.current.add(selected.id);
+          setLiveBusy(true);
+          marketPriceService
+            .fetchLiveMarketPrices(selected)
+            .then((res) => {
+              if (!cancelled && res.fromApi) {
+                setRefreshTick((t) => t + 1);
+              }
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              if (!cancelled) setLiveBusy(false);
+            });
         }
       })
       .catch(() => {
@@ -181,6 +202,28 @@ export default function CompareScreen() {
       toast('Fiyatlar güncellenemedi. Tekrar dene.', 'error');
     } finally {
       setLiveBusy(false);
+    }
+  };
+
+  const handleSaveOurPrice = async () => {
+    if (!selected || savingOurPrice) return;
+    const parsed = parsePriceInput(ourPriceInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast('Geçerli bir satış fiyatı gir.', 'warning');
+      return;
+    }
+    setSavingOurPrice(true);
+    try {
+      await updateProduct(selected.id, { salePrice: round2(parsed) });
+      setOurEditOpen(false);
+      setOurPriceInput('');
+      setRefreshTick((t) => t + 1);
+      toast(`Satış fiyatı güncellendi: ${formatTL(round2(parsed))}`, 'success');
+    } catch (error) {
+      console.warn('Bizim fiyat güncellenemedi:', error);
+      toast('Fiyat güncellenemedi. Tekrar dene.', 'error');
+    } finally {
+      setSavingOurPrice(false);
     }
   };
 
@@ -382,11 +425,45 @@ export default function CompareScreen() {
                 </Text>
                 <Text style={styles.productBarcode}>Barkod: {selected.barcode}</Text>
               </View>
-              <View style={styles.ourPriceWrap}>
-                <Text style={styles.ourPriceLabel}>Bizde</Text>
+              <Pressable
+                onPress={() => {
+                  setOurPriceInput(toInputString(selected.salePrice));
+                  setOurEditOpen((v) => !v);
+                }}
+                style={styles.ourPriceWrap}
+                accessibilityRole="button"
+                accessibilityLabel="Bizim satış fiyatını düzenle"
+              >
+                <Text style={styles.ourPriceLabel}>Bizde (Düzenle)</Text>
                 <Text style={styles.ourPriceValue}>{formatTL(selected.salePrice)}</Text>
-              </View>
+              </Pressable>
             </View>
+
+            {ourEditOpen ? (
+              <View style={[styles.quickEditCard, shadowCard]}>
+                <Text style={styles.quickEditLabel}>Yeni Satış Fiyatımız (₺)</Text>
+                <View style={styles.quickEditRow}>
+                  <TextInput
+                    value={ourPriceInput}
+                    onChangeText={setOurPriceInput}
+                    keyboardType="decimal-pad"
+                    placeholder="0,00"
+                    placeholderTextColor={colors.muted}
+                    style={styles.quickEditInput}
+                  />
+                  <Pressable
+                    onPress={() => void handleSaveOurPrice()}
+                    disabled={savingOurPrice}
+                    style={[styles.quickEditSave, { opacity: savingOurPrice ? 0.6 : 1 }]}
+                  >
+                    <Check size={16} color={colors.white} strokeWidth={2.5} />
+                    <Text style={styles.quickEditSaveText}>
+                      {savingOurPrice ? '…' : 'Kaydet'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
 
             <Pressable
               onPress={() => void handleLiveFetch()}
@@ -396,7 +473,7 @@ export default function CompareScreen() {
                 { opacity: liveBusy ? 0.65 : pressed ? 0.92 : 1 },
               ]}
               accessibilityRole="button"
-              accessibilityLabel="Canlı fiyatları marketfiyati.org.tr üzerinden çek"
+              accessibilityLabel="Canlı fiyatları marketfiyati.org.tr üzerinden yenile"
               accessibilityState={{ disabled: liveBusy, busy: liveBusy }}
             >
               {liveBusy ? (
@@ -406,8 +483,8 @@ export default function CompareScreen() {
               )}
               <Text style={styles.addPriceButtonText}>
                 {liveBusy
-                  ? 'Canlı fiyatlar çekiliyor…'
-                  : 'Canlı Fiyatları Çek (marketfiyati.org.tr)'}
+                  ? 'Canlı fiyatlar güncelleniyor…'
+                  : 'Şimdi Yenile (Otomatik güncellenir)'}
               </Text>
             </Pressable>
 
@@ -652,6 +729,13 @@ function ComparisonRowView({
               <Text style={styles.cheapBadgeText}>En Ucuz</Text>
             </View>
           ) : null}
+          {!row.isOurs && (row.discount || (row.previousPrice && row.previousPrice > row.price)) ? (
+            <View style={styles.discountBadge}>
+              <Text style={styles.discountBadgeText}>
+                {row.promotionText ? row.promotionText : 'İNDİRİM'}
+              </Text>
+            </View>
+          ) : null}
         </View>
         <Text style={styles.compUpdated}>
           {relativeTimeTr(row.lastUpdated)} güncellendi
@@ -660,6 +744,9 @@ function ComparisonRowView({
         </Text>
       </View>
       <View style={styles.compRight}>
+        {!row.isOurs && row.previousPrice && row.previousPrice > row.price ? (
+          <Text style={styles.compOldPrice}>{formatTL(row.previousPrice)}</Text>
+        ) : null}
         <Text style={styles.compPrice}>{formatTL(row.price)}</Text>
         {row.isOurs ? (
           <Text style={styles.compDiffUs}>Bizim fiyatımız</Text>
@@ -774,8 +861,53 @@ const styles = StyleSheet.create({
   productMeta: { fontSize: 12.5, color: colors.mutedDark, marginTop: 3 },
   productBarcode: { fontSize: 11.5, color: colors.muted, marginTop: 2, letterSpacing: 0.4 },
   ourPriceWrap: { alignItems: 'flex-end' },
-  ourPriceLabel: { fontSize: 11.5, color: colors.mutedDark, fontWeight: '700' },
+  ourPriceLabel: { fontSize: 11.5, color: colors.primaryDark, fontWeight: '700' },
   ourPriceValue: { fontSize: 18, fontWeight: '800', color: colors.primaryDark, marginTop: 2 },
+  quickEditCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  quickEditLabel: { fontSize: 13, fontWeight: '700', color: colors.ink },
+  quickEditRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
+  quickEditInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    fontSize: 16,
+    fontWeight: '800',
+    color: colors.ink,
+    backgroundColor: colors.bg,
+  },
+  quickEditSave: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 11,
+    borderRadius: radius.md,
+  },
+  quickEditSaveText: { fontSize: 14, fontWeight: '800', color: colors.white },
+  discountBadge: {
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
+  discountBadgeText: { fontSize: 10.5, fontWeight: '800', color: colors.danger },
+  compOldPrice: {
+    fontSize: 11.5,
+    color: colors.muted,
+    textDecorationLine: 'line-through',
+  },
   statsRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
   ourHero: {
     flexDirection: 'row',

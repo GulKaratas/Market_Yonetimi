@@ -35,6 +35,14 @@ import { foldText, normalizeBarcode } from '../utils/text';
 import { apiClient } from './api/apiClient';
 import { endpoints } from './api/endpoints';
 import { categoryService } from './categoryService';
+import {
+  bulkUpsertCloudProducts,
+  deleteCloudProduct,
+  fetchCloudState,
+  isCloudEnabled,
+  saveCloudMarketName,
+  upsertCloudProduct,
+} from './cloud/supabaseService';
 
 interface StoreSettingsDto {
   marketName: string;
@@ -97,6 +105,24 @@ export const productService = {
         // Önbellek de yoksa hata yukarı taşınır: sahte demo ürünleri
         // gerçek veriymiş gibi göstermemek için seed uydurulmaz.
         throw error;
+      }
+    }
+    if (await isCloudEnabled()) {
+      try {
+        const cloud = await fetchCloudState();
+        if (cloud) {
+          if (cloud.products.length > 0) {
+            await saveStoredState(cloud).catch(() => undefined);
+            return cloud;
+          }
+          const local = await ensureLocalStoreReady();
+          if (local.products.length === 0) {
+            return cloud;
+          }
+          return local;
+        }
+      } catch (error) {
+        console.warn('Buluttan veri okunamadı, yerel önbellek kullanılıyor:', error);
       }
     }
     return ensureLocalStoreReady();
@@ -168,6 +194,9 @@ export const productService = {
       note: 'Ürün eklendi',
     };
     await sqliteInsertProduct(product, entry);
+    void upsertCloudProduct(product, entry).catch((err) =>
+      console.warn('Ürün buluta eşitlenemedi:', err),
+    );
     return product;
   },
 
@@ -218,6 +247,9 @@ export const productService = {
         }
       : null;
     await sqliteUpdateProduct(updated, historyEntry);
+    void upsertCloudProduct(updated, historyEntry).catch((err) =>
+      console.warn('Güncelleme buluta eşitlenemedi:', err),
+    );
     return updated;
   },
 
@@ -243,7 +275,19 @@ export const productService = {
       return updated;
     }
     await ensureLocalStoreReady();
-    return sqliteBulkUpdatePrices(updates, note);
+    const updatedProducts = await sqliteBulkUpdatePrices(updates, note);
+    if (updatedProducts.length > 0 && (await isCloudEnabled())) {
+      const historyEntries: PriceHistoryEntry[] = [];
+      for (const product of updatedProducts) {
+        const hist = await sqliteGetPriceHistory(product.id).catch(() => []);
+        const latest = hist[hist.length - 1];
+        if (latest) historyEntries.push(latest);
+      }
+      void bulkUpsertCloudProducts(updatedProducts, historyEntries).catch((err) =>
+        console.warn('Toplu güncelleme buluta eşitlenemedi:', err),
+      );
+    }
+    return updatedProducts;
   },
 
   async delete(id: string): Promise<void> {
@@ -253,6 +297,9 @@ export const productService = {
     }
     await ensureLocalStoreReady();
     await sqliteDeleteProduct(id);
+    void deleteCloudProduct(id).catch((err) =>
+      console.warn('Silme işlemi buluta eşitlenemedi:', err),
+    );
   },
 
   async getPriceHistory(productId: string): Promise<PriceHistoryEntry[]> {
@@ -279,6 +326,9 @@ export const productService = {
     }
     await ensureLocalStoreReady();
     await sqliteSaveMarketName(trimmed);
+    void saveCloudMarketName(trimmed).catch((err) =>
+      console.warn('Market adı buluta eşitlenemedi:', err),
+    );
   },
 
   /** Kataloğu SEHER GIDA başlangıç listesine sıfırlar (yalnızca mock mod). */

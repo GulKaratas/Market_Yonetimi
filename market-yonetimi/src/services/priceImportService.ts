@@ -6,6 +6,29 @@ import { findByBarcode, productService } from './productService';
 
 export type PriceImportMatchType = 'barcode' | 'name' | null;
 
+/**
+ * Tedarikçi listesinde yalnızca alış fiyatı geldiğinde satış fiyatının
+ * nasıl hesaplanacağını belirler:
+ * - 'keep_margin': ürünün eski kâr oranını korur (yoksa marginPercent uygular)
+ * - 'fixed_margin': tümünde sabit % kâr marjı (marginPercent) uygular
+ * - 'keep_sale': mevcut satış fiyatına dokunmaz
+ */
+export type SalePriceMarginMode = 'keep_margin' | 'fixed_margin' | 'keep_sale';
+
+export interface PriceImportMarginOptions {
+  mode: SalePriceMarginMode;
+  /** Sabit marj (%) veya eski marjı olmayan ürünler için yedek marj. */
+  marginPercent: number;
+  /** Satış fiyatını 0,50 TL katına yukarı yuvarla (market etiketi dostu). */
+  roundToHalfLira?: boolean;
+}
+
+export const DEFAULT_MARGIN_OPTIONS: PriceImportMarginOptions = {
+  mode: 'keep_margin',
+  marginPercent: 25,
+  roundToHalfLira: true,
+};
+
 export interface PriceImportPreviewEntry {
   row: ImportedPriceRow;
   product: Product | null;
@@ -14,6 +37,10 @@ export interface PriceImportPreviewEntry {
   oldSalePrice?: number;
   newPurchasePrice?: number;
   newSalePrice?: number;
+  /** Satış fiyatı otomatik kâr marjıyla hesaplandıysa true. */
+  autoCalculatedSale?: boolean;
+  /** Yeni alış fiyatı satış fiyatından yüksekse true (zarar uyarısı). */
+  isLossRisk?: boolean;
   /** Fiyatlar gerçekten değişiyorsa true. */
   willChange: boolean;
   /** Eşleşmeme/atlanma nedeni (varsa). */
@@ -24,6 +51,51 @@ export interface PriceImportApplyResult {
   updated: number;
   created: number;
   skipped: number;
+}
+
+function applyPriceRounding(value: number, roundToHalfLira?: boolean): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (roundToHalfLira) {
+    return round2(Math.ceil(value * 2) / 2);
+  }
+  return round2(value);
+}
+
+function computeSaleFromPurchase(
+  newPurchase: number,
+  oldPurchase: number | undefined,
+  oldSale: number | undefined,
+  options: PriceImportMarginOptions,
+): { salePrice: number; autoCalculated: boolean } {
+  const safeMargin = Math.max(0, Number.isFinite(options.marginPercent) ? options.marginPercent : 0);
+
+  if (options.mode === 'keep_sale' && oldSale !== undefined && oldSale > 0) {
+    return { salePrice: round2(oldSale), autoCalculated: false };
+  }
+
+  if (
+    options.mode === 'keep_margin' &&
+    oldPurchase !== undefined &&
+    oldPurchase > 0 &&
+    oldSale !== undefined &&
+    oldSale > 0
+  ) {
+    const ratio = oldSale / oldPurchase;
+    return {
+      salePrice: applyPriceRounding(newPurchase * ratio, options.roundToHalfLira),
+      autoCalculated: true,
+    };
+  }
+
+  if (options.mode === 'fixed_margin' || options.mode === 'keep_margin') {
+    const raw = newPurchase * (1 + safeMargin / 100);
+    return {
+      salePrice: applyPriceRounding(raw, options.roundToHalfLira),
+      autoCalculated: true,
+    };
+  }
+
+  return { salePrice: round2(newPurchase), autoCalculated: false };
 }
 
 function matchProduct(
@@ -57,6 +129,7 @@ function matchProduct(
 export function buildPriceImportPreview(
   rows: ImportedPriceRow[],
   products: Product[],
+  marginOptions: PriceImportMarginOptions = DEFAULT_MARGIN_OPTIONS,
 ): PriceImportPreviewEntry[] {
   const currentByProductId = new Map<string, { purchasePrice: number; salePrice: number }>();
   const currentPrices = (product: Product) =>
@@ -70,12 +143,31 @@ export function buildPriceImportPreview(
     const { product, matchType, skipReason } = matchProduct(row, products);
 
     if (!product) {
+      let newSalePrice = row.salePrice;
+      let autoCalculatedSale = false;
+      if (newSalePrice === undefined && row.purchasePrice !== undefined && row.purchasePrice > 0) {
+        const computed = computeSaleFromPurchase(
+          row.purchasePrice,
+          undefined,
+          undefined,
+          marginOptions,
+        );
+        newSalePrice = computed.salePrice;
+        autoCalculatedSale = computed.autoCalculated;
+      }
+      const isLossRisk =
+        row.purchasePrice !== undefined &&
+        newSalePrice !== undefined &&
+        round2(row.purchasePrice) > round2(newSalePrice);
+
       return {
         row,
         product: null,
         matchType,
         newPurchasePrice: row.purchasePrice,
-        newSalePrice: row.salePrice,
+        newSalePrice,
+        autoCalculatedSale,
+        isLossRisk,
         willChange: false,
         skipReason: hasPrice ? skipReason : 'Fiyat bulunamadı.',
       };
@@ -83,10 +175,30 @@ export function buildPriceImportPreview(
 
     const current = currentPrices(product);
     const newPurchasePrice = row.purchasePrice ?? current.purchasePrice;
-    const newSalePrice = row.salePrice ?? current.salePrice;
+    let newSalePrice = row.salePrice ?? current.salePrice;
+    let autoCalculatedSale = false;
+
+    if (
+      row.salePrice === undefined &&
+      row.purchasePrice !== undefined &&
+      round2(row.purchasePrice) !== round2(current.purchasePrice) &&
+      marginOptions.mode !== 'keep_sale'
+    ) {
+      const computed = computeSaleFromPurchase(
+        newPurchasePrice,
+        current.purchasePrice,
+        current.salePrice,
+        marginOptions,
+      );
+      newSalePrice = computed.salePrice;
+      autoCalculatedSale = computed.autoCalculated;
+    }
+
     const willChange =
       round2(newPurchasePrice) !== round2(current.purchasePrice) ||
       round2(newSalePrice) !== round2(current.salePrice);
+    const isLossRisk = round2(newPurchasePrice) > round2(newSalePrice);
+
     currentByProductId.set(product.id, {
       purchasePrice: newPurchasePrice,
       salePrice: newSalePrice,
@@ -100,6 +212,8 @@ export function buildPriceImportPreview(
       oldSalePrice: current.salePrice,
       newPurchasePrice,
       newSalePrice,
+      autoCalculatedSale,
+      isLossRisk,
       willChange,
       skipReason: hasPrice ? undefined : 'Fiyat bulunamadı.',
     };
@@ -110,7 +224,9 @@ function creatableRow(entry: PriceImportPreviewEntry): boolean {
   return (
     !entry.product &&
     entry.row.name.trim().length > 0 &&
-    (entry.row.salePrice !== undefined || entry.row.purchasePrice !== undefined)
+    (entry.newSalePrice !== undefined ||
+      entry.row.salePrice !== undefined ||
+      entry.row.purchasePrice !== undefined)
   );
 }
 
@@ -162,7 +278,7 @@ export async function applyPriceImport(
       const key = creatableKey(entry);
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
-      const salePrice = entry.row.salePrice ?? entry.row.purchasePrice ?? 0;
+      const salePrice = entry.newSalePrice ?? entry.row.salePrice ?? entry.row.purchasePrice ?? 0;
       await productService.create({
         name: entry.row.name.trim(),
         barcode: entry.row.barcode,

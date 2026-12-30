@@ -3,6 +3,7 @@ import {
   Bell,
   Check,
   ChevronRight,
+  Cloud,
   Download,
   FileUp,
   Info,
@@ -10,6 +11,7 @@ import {
   Mail,
   MapPin,
   Palette,
+  RefreshCw,
   RotateCcw,
   Server,
   ShieldAlert,
@@ -37,6 +39,16 @@ import { BackButton, SectionHeader, type IconComponent } from '../src/components
 import { useToast } from '../src/components/Toast';
 import { isMockMode } from '../src/config/environment';
 import { apiConfig } from '../src/services/api/apiConfig';
+import {
+  clearRuntimeCloudConfig,
+  getCloudConfig,
+  getLastCloudSyncAt,
+  pushLocalStateToCloud,
+  saveRuntimeCloudConfig,
+  testCloudConnection,
+  type CloudConfig,
+} from '../src/services/cloud/supabaseService';
+import { formatDateTime } from '../src/utils/date';
 import {
   DEFAULT_LIVE_LOCATION,
   loadPreferences,
@@ -70,7 +82,7 @@ function parseCoordinate(text: string): number {
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
-  const { marketName, setMarketName, products, favoriteIds, resetDemoData, restoreBackup } =
+  const { marketName, setMarketName, products, favoriteIds, resetDemoData, restoreBackup, refresh } =
     useStore();
   const toast = useToast();
   const [nameInput, setNameInput] = useState(marketName);
@@ -90,6 +102,11 @@ export default function SettingsScreen() {
   const [lonInput, setLonInput] = useState(String(DEFAULT_LIVE_LOCATION.longitude));
   const [distanceInput, setDistanceInput] = useState(String(DEFAULT_LIVE_LOCATION.distance));
   const [savingLocation, setSavingLocation] = useState(false);
+  const [cloudConfig, setCloudConfig] = useState<CloudConfig | null>(null);
+  const [cloudUrlInput, setCloudUrlInput] = useState('');
+  const [cloudKeyInput, setCloudKeyInput] = useState('');
+  const [cloudLastSync, setCloudLastSync] = useState<string | null>(null);
+  const [cloudBusy, setCloudBusy] = useState<'save' | 'sync' | 'push' | 'disconnect' | null>(null);
   const [helpOpenIndex, setHelpOpenIndex] = useState<number | null>(0);
   const colorScheme = useColorScheme();
   const isDark =
@@ -122,6 +139,21 @@ export default function SettingsScreen() {
           setPrefs(value);
           setProfileNameInput(value.profile.displayName);
           setProfilePhoneInput(value.profile.phone);
+        })
+        .catch(() => undefined);
+      getCloudConfig()
+        .then((cfg) => {
+          if (!alive) return;
+          setCloudConfig(cfg);
+          if (cfg) {
+            setCloudUrlInput(cfg.url);
+            setCloudKeyInput(cfg.anonKey);
+          }
+        })
+        .catch(() => undefined);
+      getLastCloudSyncAt()
+        .then((ts) => {
+          if (alive) setCloudLastSync(ts);
         })
         .catch(() => undefined);
       return () => {
@@ -249,6 +281,77 @@ export default function SettingsScreen() {
       longitude: parseCoordinate(lonInput),
       distance: parseCoordinate(distanceInput),
     });
+  };
+
+  const handleSaveCloud = async () => {
+    if (cloudBusy) return;
+    setCloudBusy('save');
+    try {
+      const check = await testCloudConnection({ url: cloudUrlInput, anonKey: cloudKeyInput });
+      const saved = await saveRuntimeCloudConfig(cloudUrlInput, cloudKeyInput);
+      setCloudConfig(saved);
+      await refresh();
+      setCloudLastSync(await getLastCloudSyncAt());
+      toast(`Bulut bağlandı (${check.productCount} ürün)`, 'success');
+    } catch (error) {
+      console.warn('Bulut bağlantısı kurulamadı:', error);
+      toast(
+        error instanceof Error ? error.message : 'Bulut bağlantısı kurulamadı.',
+        'error',
+      );
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleSyncCloud = async () => {
+    if (cloudBusy) return;
+    setCloudBusy('sync');
+    try {
+      await refresh();
+      setCloudLastSync(await getLastCloudSyncAt());
+      toast('Ortak buluttan güncel fiyatlar çekildi', 'success');
+    } catch (error) {
+      console.warn('Buluttan eşitlenemedi:', error);
+      toast('Buluttan eşitlenemedi. İnterneti kontrol et.', 'error');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handlePushLocalToCloud = async () => {
+    if (cloudBusy) return;
+    setCloudBusy('push');
+    try {
+      const summary = await pushLocalStateToCloud();
+      setCloudLastSync(await getLastCloudSyncAt());
+      toast(
+        `Buluta aktarıldı: ${summary.products} ürün, ${summary.competitorPrices} rakip fiyatı`,
+        'success',
+      );
+    } catch (error) {
+      console.warn('Buluta aktarılamadı:', error);
+      toast(
+        error instanceof Error ? error.message : 'Veriler buluta aktarılamadı.',
+        'error',
+      );
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleDisconnectCloud = async () => {
+    if (cloudBusy) return;
+    setCloudBusy('disconnect');
+    try {
+      await clearRuntimeCloudConfig();
+      setCloudConfig(null);
+      setCloudUrlInput('');
+      setCloudKeyInput('');
+      toast('Bulut bağlantısı kesildi (yerel moda geçildi)', 'info');
+    } finally {
+      setCloudBusy(null);
+    }
   };
 
   const handleReset = async () => {
@@ -537,6 +640,110 @@ export default function SettingsScreen() {
               </Pressable>
             );
           })}
+        </View>
+
+        <View style={styles.sectionGap}>
+          <SectionHeader
+            title="Aile Ortak Bulut (Supabase)"
+            subtitle="Biri fiyat güncelleyince tüm aile telefonlarında anında görünür"
+          />
+          <View style={[styles.card, shadowCard]}>
+            <View style={styles.fieldIconRow}>
+              <View style={styles.fieldIconWrap}>
+                <Cloud size={18} color={colors.primary} strokeWidth={2.1} />
+              </View>
+              <View style={styles.flex1}>
+                <Text style={styles.fieldLabel}>
+                  {cloudConfig ? 'Bağlı — Ortak Bulut Aktif' : 'Yerel Mod (Henüz Buluta Bağlı Değil)'}
+                </Text>
+                {cloudLastSync ? (
+                  <Text style={styles.cloudMeta}>
+                    Son eşitleme: {formatDateTime(cloudLastSync)}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+
+            {cloudConfig?.source === 'env' ? (
+              <Text style={styles.cloudHint}>
+                Bulut bağlantısı uygulama yapılandırmasından (.env) otomatik aktif.
+              </Text>
+            ) : (
+              <>
+                <TextInput
+                  value={cloudUrlInput}
+                  onChangeText={setCloudUrlInput}
+                  placeholder="https://PROJE-ID.supabase.co"
+                  placeholderTextColor={colors.muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.input}
+                />
+                <TextInput
+                  value={cloudKeyInput}
+                  onChangeText={setCloudKeyInput}
+                  placeholder="Supabase Anon Public Key"
+                  placeholderTextColor={colors.muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.input, { marginTop: spacing.sm }]}
+                />
+                <Pressable
+                  onPress={() => void handleSaveCloud()}
+                  disabled={cloudBusy !== null}
+                  style={({ pressed }) => [
+                    styles.saveButton,
+                    { opacity: cloudBusy !== null ? 0.6 : pressed ? 0.9 : 1 },
+                  ]}
+                >
+                  <Text style={styles.saveButtonText}>
+                    {cloudBusy === 'save' ? 'Bağlanıyor…' : 'Kaydet ve Bağlan'}
+                  </Text>
+                </Pressable>
+              </>
+            )}
+
+            {cloudConfig ? (
+              <View style={styles.cloudActionsRow}>
+                <Pressable
+                  onPress={() => void handleSyncCloud()}
+                  disabled={cloudBusy !== null}
+                  style={({ pressed }) => [
+                    styles.cloudActionBtn,
+                    { opacity: cloudBusy !== null ? 0.6 : pressed ? 0.88 : 1 },
+                  ]}
+                >
+                  <RefreshCw size={15} color={colors.primaryDark} strokeWidth={2.2} />
+                  <Text style={styles.cloudActionText}>
+                    {cloudBusy === 'sync' ? 'Çekiliyor…' : 'Buluttan Çek'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handlePushLocalToCloud()}
+                  disabled={cloudBusy !== null}
+                  style={({ pressed }) => [
+                    styles.cloudActionBtn,
+                    { opacity: cloudBusy !== null ? 0.6 : pressed ? 0.88 : 1 },
+                  ]}
+                >
+                  <Upload size={15} color={colors.primaryDark} strokeWidth={2.2} />
+                  <Text style={styles.cloudActionText}>
+                    {cloudBusy === 'push' ? 'Aktarılıyor…' : 'Buluta Aktar'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {cloudConfig && cloudConfig.source === 'settings' ? (
+              <Pressable
+                onPress={() => void handleDisconnectCloud()}
+                disabled={cloudBusy !== null}
+                style={styles.cloudDisconnectBtn}
+              >
+                <Text style={styles.cloudDisconnectText}>Bağlantıyı Kes</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         <View style={styles.sectionGap}>
@@ -1208,6 +1415,24 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   saveButtonText: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  cloudMeta: { fontSize: 12, color: colors.mutedDark, marginTop: 2 },
+  cloudHint: { fontSize: 12.5, color: colors.mutedDark, lineHeight: 18, marginBottom: spacing.sm },
+  cloudActionsRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
+  cloudActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: 10,
+  },
+  cloudActionText: { fontSize: 13, fontWeight: '800', color: colors.primaryDark },
+  cloudDisconnectBtn: { marginTop: spacing.md, alignItems: 'center', paddingVertical: 6 },
+  cloudDisconnectText: { fontSize: 12.5, fontWeight: '700', color: colors.danger },
   infoCard: { paddingVertical: spacing.sm },
   infoRow: {
     flexDirection: 'row',

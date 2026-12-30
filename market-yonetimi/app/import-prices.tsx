@@ -10,6 +10,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,10 +20,12 @@ import { useToast } from '../src/components/Toast';
 import {
   buildPriceImportPreview,
   countCreatable,
+  DEFAULT_MARGIN_OPTIONS,
   type PriceImportPreviewEntry,
+  type SalePriceMarginMode,
 } from '../src/services/priceImportService';
 import { parsePriceListFile, type PriceListKind } from '../src/services/priceListParser';
-import { base64ToBytes } from '../src/services/priceListText';
+import { base64ToBytes, type ImportedPriceRow } from '../src/services/priceListText';
 import { useStore } from '../src/store/StoreContext';
 import { colors, radius, shadowCard, spacing } from '../src/theme/theme';
 import { formatTL } from '../src/utils/money';
@@ -74,9 +77,33 @@ export default function ImportPricesScreen() {
   const [kind, setKind] = useState<PriceListKind | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [skippedLines, setSkippedLines] = useState(0);
-  const [entries, setEntries] = useState<PriceImportPreviewEntry[]>([]);
+  const [parsedRows, setParsedRows] = useState<ImportedPriceRow[]>([]);
+  const [marginMode, setMarginMode] = useState<SalePriceMarginMode>(DEFAULT_MARGIN_OPTIONS.mode);
+  const [marginPercentInput, setMarginPercentInput] = useState(
+    String(DEFAULT_MARGIN_OPTIONS.marginPercent),
+  );
+  const [roundToHalfLira, setRoundToHalfLira] = useState(
+    Boolean(DEFAULT_MARGIN_OPTIONS.roundToHalfLira),
+  );
   const [createUnmatched, setCreateUnmatched] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const marginPercent = useMemo(() => {
+    const parsed = Number(marginPercentInput.replace(',', '.'));
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.min(500, parsed) : 25;
+  }, [marginPercentInput]);
+
+  const entries = useMemo(
+    () =>
+      parsedRows.length > 0
+        ? buildPriceImportPreview(parsedRows, products, {
+            mode: marginMode,
+            marginPercent,
+            roundToHalfLira,
+          })
+        : [],
+    [parsedRows, products, marginMode, marginPercent, roundToHalfLira],
+  );
 
   const matchedCount = entries.filter((entry) => entry.product).length;
   const changedProductIds = useMemo(
@@ -84,6 +111,10 @@ export default function ImportPricesScreen() {
       new Set(
         entries.filter((entry) => entry.willChange && entry.product).map((entry) => entry.product?.id),
       ),
+    [entries],
+  );
+  const lossRiskCount = useMemo(
+    () => entries.filter((entry) => entry.product && entry.isLossRisk).length,
     [entries],
   );
   const creatableCount = countCreatable(entries);
@@ -125,7 +156,7 @@ export default function ImportPricesScreen() {
       setWarnings(parsed.warnings);
       setSkippedLines(parsed.skippedLines);
       setCreateUnmatched(false);
-      setEntries(buildPriceImportPreview(parsed.rows, products));
+      setParsedRows(parsed.rows);
       if (parsed.rows.length === 0) {
         toast('Dosyada okunabilir fiyat satırı bulunamadı', 'warning');
       }
@@ -146,7 +177,7 @@ export default function ImportPricesScreen() {
         sourceName: fileName ?? undefined,
       });
       setConfirmOpen(false);
-      setEntries([]);
+      setParsedRows([]);
       setFileName(null);
       setKind(null);
       setWarnings([]);
@@ -165,7 +196,7 @@ export default function ImportPricesScreen() {
   };
 
   const clearPreview = () => {
-    setEntries([]);
+    setParsedRows([]);
     setFileName(null);
     setKind(null);
     setWarnings([]);
@@ -250,6 +281,82 @@ export default function ImportPricesScreen() {
                 <SummaryBox label="Değişecek" value={String(changedProductIds.size)} />
                 <SummaryBox label="Eşleşmeyen" value={String(unmatchedCount)} />
               </View>
+
+              <View style={[styles.card, shadowCard, styles.marginCard]}>
+                <Text style={styles.marginTitle}>Satış Fiyatı Hesaplama (Yalnızca alış fiyatı gelirse)</Text>
+                <View style={styles.modeRow}>
+                  {(
+                    [
+                      { key: 'keep_margin', label: 'Eski Marjı Koru' },
+                      { key: 'fixed_margin', label: 'Sabit % Marj' },
+                      { key: 'keep_sale', label: 'Satışa Dokunma' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = marginMode === opt.key;
+                    return (
+                      <Pressable
+                        key={opt.key}
+                        onPress={() => setMarginMode(opt.key)}
+                        style={[styles.modeChip, active && styles.modeChipActive]}
+                      >
+                        <Text style={[styles.modeChipText, active && styles.modeChipTextActive]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {marginMode !== 'keep_sale' ? (
+                  <>
+                    <View style={styles.presetRow}>
+                      {[15, 20, 25, 30].map((pct) => {
+                        const active = marginPercent === pct;
+                        return (
+                          <Pressable
+                            key={pct}
+                            onPress={() => setMarginPercentInput(String(pct))}
+                            style={[styles.pctChip, active && styles.pctChipActive]}
+                          >
+                            <Text style={[styles.pctChipText, active && styles.pctChipTextActive]}>
+                              %{pct}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                      <TextInput
+                        value={marginPercentInput}
+                        onChangeText={(t) => setMarginPercentInput(t.replace(/[^\d.,]/g, ''))}
+                        keyboardType="decimal-pad"
+                        placeholder="%"
+                        placeholderTextColor={colors.muted}
+                        style={styles.pctInput}
+                      />
+                    </View>
+
+                    <Pressable
+                      onPress={() => setRoundToHalfLira((v) => !v)}
+                      style={styles.roundRow}
+                    >
+                      <View style={[styles.checkboxSmall, roundToHalfLira && styles.checkboxChecked]}>
+                        {roundToHalfLira ? <Check size={11} color={colors.white} strokeWidth={3} /> : null}
+                      </View>
+                      <Text style={styles.roundLabel}>
+                        Satış fiyatlarını 0,50 ₺ katına yukarı yuvarla (etiket kolaylığı)
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
+
+              {lossRiskCount > 0 ? (
+                <View style={styles.lossBox}>
+                  <AlertTriangle size={16} color={colors.danger} strokeWidth={2.2} />
+                  <Text style={styles.lossText}>
+                    {lossRiskCount} üründe yeni alış fiyatı satış fiyatının üstünde kalıyor (zarar riski). Satış fiyatını kâr marjıyla güncellemen önerilir.
+                  </Text>
+                </View>
+              ) : null}
 
               <Pressable
                 onPress={() => setCreateUnmatched((value) => !value)}
@@ -360,7 +467,11 @@ function PreviewRow({ entry }: { entry: PriceImportPreviewEntry }) {
         >
           {status}
           {entry.row.barcode ? ` • ${entry.row.barcode}` : ''}
+          {entry.autoCalculatedSale ? ' • Oto marj' : ''}
         </Text>
+        {entry.isLossRisk ? (
+          <Text style={styles.previewLossTag}>Zarar riski: alış &gt; satış</Text>
+        ) : null}
       </View>
       <View style={styles.previewPrices}>
         {entry.product && entry.oldSalePrice !== undefined ? (
@@ -509,6 +620,67 @@ const styles = StyleSheet.create({
   previewOldPrice: { fontSize: 12.5, color: colors.muted, textDecorationLine: 'line-through' },
   previewNewPrice: { fontSize: 14.5, fontWeight: '800', color: colors.primaryDark },
   previewDetail: { fontSize: 12, color: colors.mutedDark, marginTop: 2 },
+  previewLossTag: { fontSize: 11.5, fontWeight: '700', color: colors.danger, marginTop: 2 },
+  marginCard: { marginTop: spacing.lg, gap: spacing.md },
+  marginTitle: { fontSize: 13.5, fontWeight: '700', color: colors.ink },
+  modeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  modeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bg,
+  },
+  modeChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  modeChipText: { fontSize: 12.5, fontWeight: '700', color: colors.inkSoft },
+  modeChipTextActive: { color: colors.white },
+  presetRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  pctChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bg,
+  },
+  pctChipActive: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  pctChipText: { fontSize: 13, fontWeight: '700', color: colors.inkSoft },
+  pctChipTextActive: { color: colors.primaryDark },
+  pctInput: {
+    width: 64,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.ink,
+    textAlign: 'center',
+  },
+  roundRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  checkboxSmall: {
+    width: 19,
+    height: 19,
+    borderRadius: 5,
+    borderWidth: 1.8,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roundLabel: { flex: 1, fontSize: 12.5, color: colors.mutedDark, fontWeight: '600' },
+  lossBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    backgroundColor: colors.dangerSoft,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginTop: spacing.md,
+  },
+  lossText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: colors.danger, lineHeight: 18 },
   moreText: {
     fontSize: 13,
     fontWeight: '700',

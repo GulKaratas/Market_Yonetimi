@@ -71,6 +71,24 @@ export const COMPETITOR_MARKETS: CompetitorMarket[] = [
     softColor: '#E4EDF7',
     initials: 'C',
   },
+  {
+    id: 'hakmar',
+    apiId: 'hakmar',
+    name: 'Hakmar Express',
+    shortName: 'Hakmar',
+    color: '#0F766E',
+    softColor: '#E0F2F1',
+    initials: 'H',
+  },
+  {
+    id: 'mopas',
+    apiId: 'mopas',
+    name: 'Mopaş',
+    shortName: 'Mopaş',
+    color: '#B45309',
+    softColor: '#FEF3C7',
+    initials: 'MP',
+  },
 ];
 
 /** Karşılaştırma rozetlerinde öncelikli gösterilen market kimlikleri. */

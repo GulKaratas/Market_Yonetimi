@@ -21,8 +21,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton, SectionHeader } from '../src/components/primitives';
 import { ProductImage } from '../src/components/ProductImage';
 import { useToast } from '../src/components/Toast';
+import { recordCloudSale } from '../src/services/cloud/supabaseService';
 import { filterProducts } from '../src/services/productService';
-import { sqliteRecordSale } from '../src/services/storage/sqliteStorage';
+import {
+  sqliteGetProductById,
+  sqliteRecordSale,
+} from '../src/services/storage/sqliteStorage';
 import { consumePickedBarcode } from '../src/store/scanHandoff';
 import { useStore } from '../src/store/StoreContext';
 import { colors, radius, shadowCard, spacing } from '../src/theme/theme';
@@ -134,6 +138,25 @@ export default function QuickSaleScreen() {
           productId: line.product.id,
           quantity: line.quantity,
         })),
+      );
+      const updatedProducts = (
+        await Promise.all(
+          cartDetailed.map((line) => sqliteGetProductById(line.product.id).catch(() => null)),
+        )
+      ).filter((p): p is NonNullable<typeof p> => p !== null);
+      const saleItems = cartDetailed.map((line, idx) => ({
+        id: `${result.sale.id}-${idx + 1}`,
+        saleId: result.sale.id,
+        productId: line.product.id,
+        productName: line.product.name,
+        barcode: line.product.barcode,
+        quantity: line.quantity,
+        unitPrice: line.product.salePrice,
+        unitCost: line.product.purchasePrice,
+        lineTotal: round2(line.quantity * line.product.salePrice),
+      }));
+      void recordCloudSale(result.sale, saleItems, updatedProducts).catch((err) =>
+        console.warn('Satış buluta eşitlenemedi:', err),
       );
       await refresh();
       setCart([]);

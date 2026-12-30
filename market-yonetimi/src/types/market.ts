@@ -8,6 +8,12 @@ export interface MarketPrice {
   /** Bilinen market kimliği (marketfiyati.org.tr `marketAdi`); yoksa undefined. */
   marketId?: string;
   price: number;
+  /** Bir önceki bilinen fiyat (fiyat düşüşü / indirim tespiti için). */
+  previousPrice?: number;
+  /** marketfiyati.org.tr üzerinde indirimli olarak işaretliyse true. */
+  discount?: boolean;
+  /** Varsa kampanya/indirim açıklaması (örn. "Sepette İndirim"). */
+  promotionText?: string;
   currency: 'TRY';
   lastUpdated: string;
   source: 'local' | 'mock' | 'api';

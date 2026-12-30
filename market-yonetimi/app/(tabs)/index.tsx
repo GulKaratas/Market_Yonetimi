@@ -4,6 +4,7 @@ import {
   Bell,
   Boxes,
   CheckCircle2,
+  FileUp,
   Leaf,
   Package,
   Percent,
@@ -40,6 +41,9 @@ import { isMockMode } from '../../src/config/environment';
 import {
   buildComparison,
   competitorRecordToMarketPrice,
+  findDiscountDeals,
+  maybeAutoRefreshCompetitorPrices,
+  type DiscountDeal,
 } from '../../src/services/marketPriceService';
 import { getBackupReminderState } from '../../src/services/storage/backupService';
 import {
@@ -73,6 +77,18 @@ export default function DashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [todaySales, setTodaySales] = useState<TodaySalesStats | null>(null);
   const [backupReminder, setBackupReminder] = useState(false);
+  const [discountDeals, setDiscountDeals] = useState<DiscountDeal[]>([]);
+  const [autoSyncingPrices, setAutoSyncingPrices] = useState(false);
+
+  const loadDiscountDeals = useCallback(async () => {
+    if (products.length === 0) return;
+    try {
+      const records = await sqliteLoadCompetitorPrices();
+      setDiscountDeals(findDiscountDeals(products, records));
+    } catch {
+      // Önbellek okunamazsa indirim kartı sessizce boş kalır.
+    }
+  }, [products]);
 
   const loadTodaySales = useCallback(async () => {
     try {
@@ -102,11 +118,31 @@ export default function DashboardScreen() {
         .catch(() => undefined);
       void loadTodaySales();
       void loadBackupReminder();
+      void loadDiscountDeals();
       return () => {
         alive = false;
       };
-    }, [loadTodaySales, loadBackupReminder]),
+    }, [loadTodaySales, loadBackupReminder, loadDiscountDeals]),
   );
+
+  // Uygulama açıldığında buton gerektirmeden arka planda canlı fiyatları otomatik güncelle.
+  useEffect(() => {
+    if (!hydrated || products.length === 0) return;
+    let alive = true;
+    setAutoSyncingPrices(true);
+    maybeAutoRefreshCompetitorPrices(products, { favoriteIds })
+      .then((summary) => {
+        if (alive && summary && summary.updatedCount > 0) {
+          void loadDiscountDeals();
+        }
+      })
+      .finally(() => {
+        if (alive) setAutoSyncingPrices(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [hydrated, products, favoriteIds, loadDiscountDeals]);
 
   const handlePullRefresh = async () => {
     if (refreshing) return;
@@ -117,6 +153,8 @@ export default function DashboardScreen() {
       if (prefs) setNotifPrefs(prefs.notifications);
       await loadTodaySales();
       await loadBackupReminder();
+      await maybeAutoRefreshCompetitorPrices(products, { favoriteIds, force: true });
+      await loadDiscountDeals();
     } finally {
       setRefreshing(false);
     }
@@ -201,6 +239,23 @@ export default function DashboardScreen() {
           buildComparison(product, marketName, []),
         );
       }
+      const dealAlerts: AlertItem[] = !(notifPrefs.enabled && notifPrefs.priceAlerts)
+        ? []
+        : discountDeals
+            .filter((d) => d.reason === 'discount' || d.reason === 'drop')
+            .slice(0, 4)
+            .map((d) => ({
+              id: `deal-${d.id}`,
+              type: 'price' as const,
+              title:
+                d.reason === 'discount'
+                  ? `Bugün ${d.marketName}'ta indirimde`
+                  : `${d.marketName} fiyatı düştü`,
+              description: `${d.product.name} — ${formatTL(d.price)}${
+                d.previousPrice ? ` (önceki ${formatTL(d.previousPrice)})` : ''
+              } • Bizde ${formatTL(d.ourPrice)}`,
+              productId: d.product.id,
+            }));
       const priceAlerts: AlertItem[] = products
         .map((product, index) => ({ product, comparison: comparisons[index] }))
         .filter((item) => item.comparison && !item.comparison.ourIsCheapest)
@@ -213,12 +268,12 @@ export default function DashboardScreen() {
           description: `${item.product.name} — ${item.comparison!.cheapest.marketName} ${formatTL(item.comparison!.cheapest.price)}`,
           productId: item.product.id,
         }));
-      if (alive) setAlerts([...stockAlerts, ...priceAlerts]);
+      if (alive) setAlerts([...dealAlerts, ...stockAlerts, ...priceAlerts]);
     })();
     return () => {
       alive = false;
     };
-  }, [products, marketName, hydrated, notifPrefs]);
+  }, [products, marketName, hydrated, notifPrefs, discountDeals]);
 
   const priceAlertCount = alerts.filter((a) => a.type === 'price').length;
 
@@ -415,6 +470,20 @@ export default function DashboardScreen() {
           <ArrowRight size={20} color={colors.white} strokeWidth={2.3} />
         </Pressable>
 
+        <Pressable
+          onPress={() => router.push('/import-prices')}
+          style={({ pressed }) => [
+            styles.importButton,
+            { opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Excel veya PDF fiyat listesi yükle"
+        >
+          <FileUp size={21} color={colors.primaryDark} strokeWidth={2.2} />
+          <Text style={styles.importButtonText}>Fiyat Listesi Yükle (XLSX / PDF)</Text>
+          <ArrowRight size={19} color={colors.primaryDark} strokeWidth={2.3} />
+        </Pressable>
+
         <View style={styles.statsRow}>
           <Pressable
             onPress={() => router.navigate({ pathname: '/(tabs)/products', params: { favorites: '1' } })}
@@ -461,6 +530,65 @@ export default function DashboardScreen() {
             />
           </Pressable>
         </View>
+
+        {discountDeals.length > 0 || autoSyncingPrices ? (
+          <View style={styles.dealsSection}>
+            <SectionHeader
+              title="Bugün İndirimde / Fiyatı Düşenler"
+              subtitle={
+                autoSyncingPrices
+                  ? 'Diğer market fiyatları arka planda güncelleniyor…'
+                  : 'Diğer marketlerde indirim veya ani düşüş tespit edilen ürünler'
+              }
+            />
+            {discountDeals.slice(0, 6).map((deal) => (
+              <Pressable
+                key={deal.id}
+                onPress={() =>
+                  router.navigate({
+                    pathname: '/(tabs)/compare',
+                    params: { productId: deal.product.id },
+                  })
+                }
+                style={({ pressed }) => [
+                  styles.dealCard,
+                  shadowCard,
+                  { opacity: pressed ? 0.9 : 1 },
+                ]}
+                accessibilityRole="button"
+              >
+                <View style={styles.dealBadgeWrap}>
+                  <Text style={styles.dealBadgeText}>
+                    {deal.reason === 'discount'
+                      ? deal.promotionText || 'İNDİRİM'
+                      : deal.reason === 'drop'
+                        ? `-%${deal.dropPercent ?? 0} DÜŞTÜ`
+                        : `-%${deal.dropPercent ?? 0} UCUZ`}
+                  </Text>
+                </View>
+                <View style={styles.dealBody}>
+                  <Text style={styles.dealTitle} numberOfLines={1}>
+                    {deal.product.name}
+                  </Text>
+                  <Text style={styles.dealSub} numberOfLines={2}>
+                    Bugün <Text style={styles.dealMarket}>{deal.marketName}</Text>
+                    {deal.reason === 'discount'
+                      ? `'ta indirimde: `
+                      : deal.reason === 'drop'
+                        ? `'ta fiyatı düştü: `
+                        : `'ta daha ucuz: `}
+                    <Text style={styles.dealPrice}>{formatTL(deal.price)}</Text>
+                    {deal.previousPrice && deal.previousPrice > deal.price
+                      ? ` (eski ${formatTL(deal.previousPrice)})`
+                      : ''}
+                    {` • Bizde ${formatTL(deal.ourPrice)}`}
+                  </Text>
+                </View>
+                <ArrowRight size={17} color={colors.mutedDark} strokeWidth={2.2} />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
 
         {priceAlertCount > 0 ? (
           <Pressable
@@ -774,10 +902,48 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     height: 58,
     paddingHorizontal: spacing.lg,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
     ...shadowCard,
   },
   quickSaleButtonText: { color: colors.white, fontSize: 17, fontWeight: '800', flex: 1, textAlign: 'center' },
+  importButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: radius.lg,
+    height: 52,
+    paddingHorizontal: spacing.lg,
+    marginBottom: spacing.lg,
+  },
+  importButtonText: { color: colors.primaryDark, fontSize: 15, fontWeight: '800', flex: 1, textAlign: 'center' },
+  dealsSection: { marginBottom: spacing.lg },
+  dealCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  dealBadgeWrap: {
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
+  },
+  dealBadgeText: { fontSize: 10.5, fontWeight: '800', color: colors.danger },
+  dealBody: { flex: 1 },
+  dealTitle: { fontSize: 14, fontWeight: '800', color: colors.ink },
+  dealSub: { fontSize: 12.5, color: colors.mutedDark, marginTop: 2, lineHeight: 17 },
+  dealMarket: { fontWeight: '800', color: colors.ink },
+  dealPrice: { fontWeight: '800', color: colors.danger },
   todayRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
   backupBanner: {
     flexDirection: 'row',
