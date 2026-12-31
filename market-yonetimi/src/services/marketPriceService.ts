@@ -415,9 +415,91 @@ async function queryMarketFiyatiApi(
 }
 
 /**
+ * BİM, A101, Tarım Kredi gibi zincirler kendi özel markalarını (Dost, Birşah, Tarsüt vb.)
+ * sattığı için aynı marka bulunamadığında "ürün tipi + aynı gramaj" ile muadil sorgusu üretir.
+ * Örn: "İÇİM YOĞURT TAM YAĞLI 1KGx8" -> { query: "yoğurt 1 kg", coreWord: "yogurt" }
+ */
+function buildGenericEquivalentQuery(
+  product: Pick<Product, 'name' | 'brand' | 'category'>,
+): { query: string; coreWord: string } | null {
+  const weight = extractWeightBase(product.name);
+  let cleaned = cleanSearchKeywords(product);
+  const foldedBrand = foldText(product.brand);
+  if (foldedBrand) {
+    cleaned = cleaned
+      .split(/\s+/)
+      .filter((w) => foldText(w) !== foldedBrand)
+      .join(' ');
+  }
+  const nonNumeric = cleaned
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !/^\d+(?:[.,]\d+)?$/.test(w));
+  const coreRaw = nonNumeric[0] ?? product.category.split(/\s+/)[0] ?? '';
+  const coreWord = foldText(coreRaw);
+  if (coreWord.length < 2) return null;
+
+  let weightLabel = '';
+  if (weight !== null) {
+    const isLiquid = /(sut|ayran|kefir|su|soda|kola|gazoz|icecek|yag|salgam)/.test(
+      foldText(`${product.name} ${product.category}`),
+    );
+    if (weight >= 1000 && weight % 1000 === 0) {
+      weightLabel = `${weight / 1000} ${isLiquid ? 'Lt' : 'Kg'}`;
+    } else {
+      weightLabel = `${weight} ${isLiquid ? 'Ml' : 'Gr'}`;
+    }
+  }
+  const query = `${coreRaw} ${weightLabel}`.trim();
+  return { query, coreWord };
+}
+
+const TARGET_CHAIN_IDS = ['bim', 'a101', 'tarim_kredi', 'migros', 'sok', 'carrefour'] as const;
+
+function collectDepotsIntoMap(
+  depots: LiveDepotInfo[],
+  targetMap: Map<
+    string,
+    {
+      marketId: string;
+      marketName: string;
+      price: number;
+      discount: boolean;
+      promotionText?: string;
+      updatedAt?: string;
+    }
+  >,
+  onlyMissing: boolean,
+): void {
+  for (const depot of depots) {
+    const apiId = typeof depot.marketAdi === 'string' ? depot.marketAdi : '';
+    const market = marketByApiId(apiId);
+    if (!market) continue;
+    if (onlyMissing && targetMap.has(market.id)) continue;
+    const price = Number(depot.price);
+    if (!Number.isFinite(price) || price <= 0) continue;
+    const hasDiscount = depot.discount === true;
+    const promo =
+      typeof depot.promotionText === 'string' && depot.promotionText.trim()
+        ? depot.promotionText.trim()
+        : undefined;
+    const current = targetMap.get(market.id);
+    if (!current || price < current.price) {
+      targetMap.set(market.id, {
+        marketId: market.id,
+        marketName: market.name,
+        price: round2(price),
+        discount: hasDiscount || Boolean(promo),
+        promotionText: promo,
+        updatedAt: normalizeIndexTime(depot.indexTime),
+      });
+    }
+  }
+}
+/**
  * Tek ürün için marketfiyati.org.tr'den canlı fiyat çeker.
- * Önce barkodla birebir (/api/v2/searchByIdentity) sorgular;
- * barkod yoksa veya sonuç dönmezse temizlenmiş ürün adıyla (/api/v2/search) arar.
+ * 1) Önce barkodla birebir (/api/v2/searchByIdentity), yoksa ürün adıyla (/api/v2/search) arar.
+ * 2) BİM, A101, Tarım Kredi, Migros veya ŞOK eksik kaldıysa aynı ürün tipi + aynı gramajla
+ *    muadil canlı fiyatları (ör. Dost / Birşah / Tarım Kredi) tamamlar.
  */
 export async function fetchLiveMarketPrices(
   product: Product,
@@ -484,13 +566,6 @@ export async function fetchLiveMarketPrices(
       error: error instanceof Error ? error.message : 'network',
     };
   }
-  if (!best) {
-    return { productId: product.id, prices: await cached(), fromApi: false, keywords: usedKeywords, error: 'no-match' };
-  }
-
-  const depots = Array.isArray(best.productDepotInfoList)
-    ? (best.productDepotInfoList as LiveDepotInfo[])
-    : [];
   const lowestByMarket = new Map<
     string,
     {
@@ -502,29 +577,44 @@ export async function fetchLiveMarketPrices(
       updatedAt?: string;
     }
   >();
-  for (const depot of depots) {
-    const apiId = typeof depot.marketAdi === 'string' ? depot.marketAdi : '';
-    const market = marketByApiId(apiId);
-    if (!market) continue;
-    const price = Number(depot.price);
-    if (!Number.isFinite(price) || price <= 0) continue;
-    const hasDiscount = depot.discount === true;
-    const promo =
-      typeof depot.promotionText === 'string' && depot.promotionText.trim()
-        ? depot.promotionText.trim()
-        : undefined;
-    const current = lowestByMarket.get(market.id);
-    if (!current || price < current.price) {
-      lowestByMarket.set(market.id, {
-        marketId: market.id,
-        marketName: market.name,
-        price: round2(price),
-        discount: hasDiscount || Boolean(promo),
-        promotionText: promo,
-        updatedAt: normalizeIndexTime(depot.indexTime),
-      });
+
+  if (best) {
+    const depots = Array.isArray(best.productDepotInfoList)
+      ? (best.productDepotInfoList as LiveDepotInfo[])
+      : [];
+    collectDepotsIntoMap(depots, lowestByMarket, false);
+  }
+
+  // BİM, A101, Tarım Kredi, Migros, ŞOK eksikse aynı gramajdaki muadil ürünlerden tamamla.
+  const hasMissingChains = TARGET_CHAIN_IDS.some((id) => !lowestByMarket.has(id));
+  if (hasMissingChains) {
+    const generic = buildGenericEquivalentQuery(product);
+    if (generic) {
+      try {
+        const productWeight = extractWeightBase(product.name);
+        const equivCandidates = await queryMarketFiyatiApi(generic.query, location, 25);
+        const matchingEquiv = equivCandidates.filter((c) => {
+          const title = typeof c.title === 'string' ? c.title : '';
+          if (!foldText(title).includes(generic.coreWord)) return false;
+          if (productWeight !== null) {
+            const cw = candidateWeightBase(c);
+            if (cw !== null && cw !== productWeight) return false;
+          }
+          return true;
+        });
+        for (const candidate of matchingEquiv) {
+          const depots = Array.isArray(candidate.productDepotInfoList)
+            ? (candidate.productDepotInfoList as LiveDepotInfo[])
+            : [];
+          collectDepotsIntoMap(depots, lowestByMarket, true);
+          if (!best && depots.length > 0) best = candidate;
+        }
+      } catch {
+        // Muadil araması başarısız olursa mevcut birebir sonuçlarla devam edilir.
+      }
     }
   }
+
   if (lowestByMarket.size === 0) {
     return { productId: product.id, prices: await cached(), fromApi: false, keywords: usedKeywords, error: 'no-match' };
   }
@@ -562,7 +652,7 @@ export async function fetchLiveMarketPrices(
 
   let savedImageUrl: string | undefined;
   const candidateImage =
-    typeof best.imageUrl === 'string' && /^https?:\/\//i.test(best.imageUrl.trim())
+    typeof best?.imageUrl === 'string' && /^https?:\/\//i.test(best.imageUrl.trim())
       ? best.imageUrl.trim()
       : undefined;
   if (candidateImage && (!product.imageUrl || !product.imageUrl.trim())) {
@@ -576,9 +666,9 @@ export async function fetchLiveMarketPrices(
     productId: product.id,
     prices: await cached(),
     fromApi: true,
-    keywords,
-    matchedTitle: typeof best.title === 'string' ? best.title : undefined,
-    matchedBrand: typeof best.brand === 'string' ? best.brand : undefined,
+    keywords: usedKeywords,
+    matchedTitle: typeof best?.title === 'string' ? best.title : undefined,
+    matchedBrand: typeof best?.brand === 'string' ? best.brand : undefined,
     imageUrl: savedImageUrl,
   };
 }
