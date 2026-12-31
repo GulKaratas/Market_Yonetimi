@@ -14,10 +14,10 @@ import {
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -69,8 +69,7 @@ export default function ProductsScreen() {
   const [sort, setSort] = useState<ProductSort>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [sortOpen, setSortOpen] = useState(false);
-  const [categoriesExpanded, setCategoriesExpanded] = useState(false);
-  const [brandsExpanded, setBrandsExpanded] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const searchRef = useRef<{ focus: () => void } | null>(null);
 
   useEffect(() => {
@@ -201,11 +200,13 @@ export default function ProductsScreen() {
           }
         />
 
-        <View style={styles.chipsWrap}>
-          {(categoriesExpanded || categories.length <= 7
-            ? categories
-            : categories.filter((cat, idx) => idx < 6 || cat === category)
-          ).map((cat) => (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalChips}
+          style={styles.horizontalChipsScroll}
+        >
+          {categories.map((cat) => (
             <Chip
               key={cat}
               label={cat}
@@ -213,103 +214,70 @@ export default function ProductsScreen() {
               onPress={() => setCategory(cat)}
             />
           ))}
-          {categories.length > 7 ? (
-            <Chip
-              label={categoriesExpanded ? 'Daralt' : `Tüm Kategoriler (${categories.length - 1})`}
-              selected={false}
-              onPress={() => setCategoriesExpanded((v) => !v)}
+        </ScrollView>
+
+        <View style={styles.filterToolbar}>
+          {brands.length > 1 ? (
+            <Pressable
+              onPress={() => setFilterOpen(true)}
+              style={[
+                styles.toolbarPill,
+                brand !== ALL_FILTER && styles.toolbarPillActive,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Marka filtresi"
+            >
+              <Text
+                style={[
+                  styles.toolbarPillText,
+                  brand !== ALL_FILTER && styles.toolbarPillTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                {brand !== ALL_FILTER ? `Marka: ${brand}` : 'Marka Seç'}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            onPress={() => setFavoritesOnly((v) => !v)}
+            style={({ pressed }) => [
+              styles.toolbarPill,
+              favoritesOnly && styles.favoritesChipActive,
+              { opacity: pressed ? 0.85 : 1 },
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: favoritesOnly }}
+            accessibilityLabel={`Favoriler, ${favoriteIds.length} ürün`}
+          >
+            <Heart
+              size={14}
+              color={favoritesOnly ? colors.white : colors.danger}
+              fill={favoritesOnly ? colors.white : 'none'}
+              strokeWidth={2.2}
             />
+            <Text
+              style={[
+                styles.toolbarPillText,
+                favoritesOnly && styles.favoritesChipTextActive,
+              ]}
+            >
+              Favoriler ({favoriteIds.length})
+            </Text>
+          </Pressable>
+
+          {filtersActive ? (
+            <Pressable onPress={clearFilters} hitSlop={6} accessibilityRole="button">
+              <Text style={styles.clearText}>Temizle</Text>
+            </Pressable>
           ) : null}
         </View>
-
-        {brands.length > 1 ? (
-          <View style={styles.brandChipsWrap}>
-            <Chip
-              label="Tüm markalar"
-              selected={brand === ALL_FILTER}
-              onPress={() => setBrand(ALL_FILTER)}
-            />
-            {(brandsExpanded || brands.length <= 5
-              ? brands
-              : brands.filter((item, idx) => idx < 4 || item === brand)
-            ).map((item) => (
-              <Chip
-                key={item}
-                label={item}
-                selected={brand === item}
-                onPress={() => setBrand(item)}
-              />
-            ))}
-            {brands.length > 5 ? (
-              <Chip
-                label={brandsExpanded ? 'Markaları Gizle' : `+${brands.length - 4} Marka`}
-                selected={false}
-                onPress={() => setBrandsExpanded((v) => !v)}
-              />
-            ) : null}
-          </View>
-        ) : null}
-
-        <Pressable
-          onPress={() => setFavoritesOnly((v) => !v)}
-          style={({ pressed }) => [
-            styles.favoritesChip,
-            favoritesOnly && styles.favoritesChipActive,
-            { opacity: pressed ? 0.85 : 1 },
-          ]}
-          accessibilityRole="button"
-          accessibilityState={{ selected: favoritesOnly }}
-          accessibilityLabel={`Favoriler, ${favoriteIds.length} ürün`}
-        >
-          <Heart
-            size={15}
-            color={favoritesOnly ? colors.white : colors.danger}
-            fill={favoritesOnly ? colors.white : 'none'}
-            strokeWidth={2.2}
-          />
-          <Text
-            style={[
-              styles.favoritesChipText,
-              favoritesOnly && styles.favoritesChipTextActive,
-            ]}
-          >
-            Favoriler ({favoriteIds.length})
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => void handleBulkUpdatePrices()}
-          disabled={bulkBusy || products.length === 0}
-          style={({ pressed }) => [
-            styles.bulkUpdateButton,
-            { opacity: bulkBusy || products.length === 0 ? 0.6 : pressed ? 0.9 : 1 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Tüm ürünlerin canlı market fiyatlarını güncelle"
-          accessibilityState={{ disabled: bulkBusy || products.length === 0, busy: bulkBusy }}
-        >
-          {bulkBusy ? (
-            <ActivityIndicator size="small" color={colors.primaryDark} />
-          ) : (
-            <RefreshCw size={15} color={colors.primaryDark} strokeWidth={2.3} />
-          )}
-          <Text style={styles.bulkUpdateText}>
-            {bulkBusy && bulkProgress
-              ? `Canlı fiyatlar çekiliyor… ${bulkProgress.done}/${bulkProgress.total}`
-              : 'Tüm Fiyatları Güncelle (BİM • A101 • TK • Migros)'}
-          </Text>
-        </Pressable>
 
         <View style={styles.viewRow}>
           <View style={styles.flex1}>
             <Text style={styles.resultText}>
               {filtered.length} ürün listeleniyor
             </Text>
-            {filtersActive ? (
-              <Pressable onPress={clearFilters} hitSlop={6} accessibilityRole="button">
-                <Text style={styles.clearText}>Filtreleri temizle</Text>
-              </Pressable>
-            ) : null}
           </View>
           <View style={styles.viewToggle}>
             <Pressable
@@ -418,6 +386,45 @@ export default function ProductsScreen() {
         <Plus size={26} color={colors.white} strokeWidth={2.6} />
       </Pressable>
 
+      <Modal visible={filterOpen} transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setFilterOpen(false)}>
+          <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Marka Seç</Text>
+              <Pressable onPress={() => setFilterOpen(false)} hitSlop={10}>
+                <X size={20} color={colors.mutedDark} />
+              </Pressable>
+            </View>
+            <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+              {[ALL_FILTER, ...brands].map((item) => {
+                const selected = brand === item;
+                return (
+                  <Pressable
+                    key={item}
+                    onPress={() => {
+                      setBrand(item);
+                      setFilterOpen(false);
+                    }}
+                    style={[styles.sortRow, selected && styles.sortRowSelected]}
+                  >
+                    <Text
+                      style={[
+                        styles.sortLabel,
+                        { color: selected ? colors.primaryDark : colors.ink },
+                      ]}
+                    >
+                      {item === ALL_FILTER ? 'Tüm Markalar' : item}
+                    </Text>
+                    {selected ? <Check size={18} color={colors.primary} strokeWidth={2.5} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       <Modal visible={sortOpen} transparent animationType="fade" onRequestClose={() => setSortOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setSortOpen(false)}>
           <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
@@ -507,6 +514,32 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginTop: spacing.md,
   },
+  horizontalChipsScroll: { marginTop: spacing.md },
+  horizontalChips: { gap: spacing.xs, paddingRight: spacing.lg },
+  filterToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  toolbarPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  toolbarPillActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  toolbarPillText: { fontSize: 12.5, fontWeight: '700', color: colors.inkSoft },
+  toolbarPillTextActive: { color: colors.primaryDark },
   brandChipsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',

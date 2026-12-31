@@ -134,6 +134,9 @@ export default function DashboardScreen() {
       .then((summary) => {
         if (alive && summary && summary.updatedCount > 0) {
           void loadDiscountDeals();
+          if (summary.results.some((r) => Boolean(r.result.imageUrl))) {
+            void refresh();
+          }
         }
       })
       .finally(() => {
@@ -314,7 +317,7 @@ export default function DashboardScreen() {
           </View>
           <View style={styles.flex1}>
             <Text style={styles.logoTitle} numberOfLines={1}>
-              Marketim
+              Karataş Market
             </Text>
             <Text style={styles.logoSub} numberOfLines={1}>
               Akıllı Market Yönetimi
@@ -336,86 +339,6 @@ export default function DashboardScreen() {
             <Text style={styles.avatarText}>{initialsOf(marketName)}</Text>
           </Pressable>
         </View>
-
-        <View style={styles.heroCard}>
-          <View style={styles.flex1}>
-            <Text style={styles.heroTitle}>Merhaba 👋</Text>
-            <Text style={styles.heroSub}>Bugünün verileri hazır!</Text>
-          </View>
-          <View style={styles.basketWrap}>
-            <View style={styles.basketCircle}>
-              <ShoppingBasket size={46} color={colors.primaryDark} strokeWidth={1.7} />
-            </View>
-            <View style={styles.basketDotTop} />
-            <View style={styles.basketLeaf}>
-              <Leaf size={16} color={colors.primary} strokeWidth={2} />
-            </View>
-          </View>
-        </View>
-
-        {backupReminder ? (
-          <Pressable
-            onPress={() => router.push('/settings')}
-            style={({ pressed }) => [styles.backupBanner, { opacity: pressed ? 0.92 : 1 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Verilerinizi korumak için yedek alın, Ayarlar'a git"
-          >
-            <View style={styles.backupBannerIconWrap}>
-              <ShieldAlert size={19} color={colors.warning} strokeWidth={2.1} />
-            </View>
-            <View style={styles.flex1}>
-              <Text style={styles.backupBannerTitle}>Verilerinizi korumak için yedek alın</Text>
-              <Text style={styles.backupBannerDesc}>
-                Son yedeğiniz 7 günden eski veya hiç alınmamış.
-              </Text>
-            </View>
-            <Text style={styles.backupBannerAction}>Ayarlar</Text>
-          </Pressable>
-        ) : null}
-
-        <View style={styles.todayRow}>
-          <View style={styles.statWrap}>
-            <StatCard
-              icon={Wallet}
-              label="Bugünkü Ciro"
-              value={formatTL(todaySales?.revenue ?? 0)}
-              sub="bugün"
-            />
-          </View>
-          <View style={styles.statWrap}>
-            <StatCard
-              icon={TrendingUp}
-              label="Bugünkü Kâr"
-              value={formatTL(todaySales?.profit ?? 0)}
-              sub="bugün"
-              tone={(todaySales?.profit ?? 0) < 0 ? 'warning' : 'primary'}
-            />
-          </View>
-          <View style={styles.statWrap}>
-            <StatCard
-              icon={ShoppingCart}
-              label="Bugünkü Satış Adedi"
-              value={String(todaySales?.saleCount ?? 0)}
-              sub={`${formatAmount(todaySales?.itemCount ?? 0)} ürün`}
-            />
-          </View>
-        </View>
-
-        {loadError ? (
-          <View style={styles.loadErrorCard}>
-            <Text style={styles.loadErrorText}>
-              Veriler güncel değil. Bağlantıyı kontrol edip tekrar dene.
-            </Text>
-            <Pressable
-              onPress={() => void refresh()}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Verileri yenile"
-            >
-              <Text style={styles.loadErrorAction}>Tekrar Dene</Text>
-            </Pressable>
-          </View>
-        ) : null}
 
         <View style={styles.searchMock}>
           <Pressable
@@ -442,6 +365,38 @@ export default function DashboardScreen() {
           </Pressable>
         </View>
 
+        <View style={styles.heroCard}>
+          <View style={styles.flex1}>
+            <Text style={styles.heroTitle}>Merhaba 👋</Text>
+            <Text style={styles.heroSub}>Bugünün fiyatları hazır!</Text>
+          </View>
+          <View style={styles.basketWrap}>
+            <View style={styles.basketCircle}>
+              <ShoppingBasket size={46} color={colors.primaryDark} strokeWidth={1.7} />
+            </View>
+            <View style={styles.basketDotTop} />
+            <View style={styles.basketLeaf}>
+              <Leaf size={16} color={colors.primary} strokeWidth={2} />
+            </View>
+          </View>
+        </View>
+
+        {loadError ? (
+          <View style={styles.loadErrorCard}>
+            <Text style={styles.loadErrorText}>
+              Veriler güncel değil. Bağlantıyı kontrol edip tekrar dene.
+            </Text>
+            <Pressable
+              onPress={() => void refresh()}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Verileri yenile"
+            >
+              <Text style={styles.loadErrorAction}>Tekrar Dene</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <Pressable
           onPress={() => router.navigate('/(tabs)/scan')}
           style={({ pressed }) => [
@@ -453,20 +408,6 @@ export default function DashboardScreen() {
         >
           <ScanBarcode size={23} color={colors.white} strokeWidth={2.1} />
           <Text style={styles.scanButtonText}>Barkod Oku</Text>
-          <ArrowRight size={20} color={colors.white} strokeWidth={2.3} />
-        </Pressable>
-
-        <Pressable
-          onPress={() => router.push('/quick-sale')}
-          style={({ pressed }) => [
-            styles.quickSaleButton,
-            { opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Hızlı satış, kasayı aç"
-        >
-          <ShoppingCart size={23} color={colors.white} strokeWidth={2.1} />
-          <Text style={styles.quickSaleButtonText}>Hızlı Satış / Kasa</Text>
           <ArrowRight size={20} color={colors.white} strokeWidth={2.3} />
         </Pressable>
 

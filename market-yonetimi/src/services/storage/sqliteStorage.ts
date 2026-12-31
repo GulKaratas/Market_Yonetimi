@@ -1113,11 +1113,24 @@ async function upsertCompetitorPriceRow(
   };
 }
 
+let competitorWriteChain: Promise<unknown> = Promise.resolve();
+
+function serializeCompetitorWrite<T>(task: () => Promise<T>): Promise<T> {
+  const next = competitorWriteChain.then(task, task);
+  competitorWriteChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 export async function sqliteUpsertCompetitorPrice(
   input: UpsertCompetitorPriceInput,
 ): Promise<CompetitorPriceRecord> {
-  const db = await getDatabase();
-  return upsertCompetitorPriceRow(db, input);
+  return serializeCompetitorWrite(async () => {
+    const db = await getDatabase();
+    return upsertCompetitorPriceRow(db, input);
+  });
 }
 
 /** Birden çok rakip fiyatını tek transaction içinde yazar (canlı önbellek). */
@@ -1125,14 +1138,16 @@ export async function sqliteUpsertCompetitorPricesBatch(
   inputs: UpsertCompetitorPriceInput[],
 ): Promise<CompetitorPriceRecord[]> {
   if (inputs.length === 0) return [];
-  const db = await getDatabase();
-  const saved: CompetitorPriceRecord[] = [];
-  await db.withTransactionAsync(async () => {
-    for (const input of inputs) {
-      saved.push(await upsertCompetitorPriceRow(db, input));
-    }
+  return serializeCompetitorWrite(async () => {
+    const db = await getDatabase();
+    const saved: CompetitorPriceRecord[] = [];
+    await db.withTransactionAsync(async () => {
+      for (const input of inputs) {
+        saved.push(await upsertCompetitorPriceRow(db, input));
+      }
+    });
+    return saved;
   });
-  return saved;
 }
 
 export async function sqliteDeleteCompetitorPrice(id: string): Promise<void> {

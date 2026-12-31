@@ -75,7 +75,7 @@ function CustomTabBar({ state, emitter, navigateToTab, navigation }: TabBarProps
                 });
                 if (!focused && !event?.defaultPrevented) {
                   if (navigateToTab) {
-                    navigateToTab(route.name);
+                    navigateToTab(route.key);
                   } else {
                     navigation?.navigate(route.name);
                   }

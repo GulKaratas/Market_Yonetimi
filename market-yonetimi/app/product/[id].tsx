@@ -428,26 +428,14 @@ export default function ProductDetailScreen() {
                   );
                 },
               )}
-              <Pressable
-                onPress={() => void handleLiveFetch()}
-                disabled={liveBusy}
-                style={({ pressed }) => [
-                  styles.liveButton,
-                  { opacity: liveBusy ? 0.65 : pressed ? 0.9 : 1 },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Canlı fiyatları güncelle"
-                accessibilityState={{ disabled: liveBusy, busy: liveBusy }}
-              >
-                {liveBusy ? (
-                  <ActivityIndicator size="small" color={colors.white} />
-                ) : (
-                  <RefreshCw size={17} color={colors.white} strokeWidth={2.3} />
-                )}
-                <Text style={styles.liveButtonText}>
-                  {liveBusy ? 'Canlı fiyatlar çekiliyor…' : 'Fiyatları Güncelle (API)'}
-                </Text>
-              </Pressable>
+              {liveBusy ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
+                  <ActivityIndicator size="small" color={colors.primaryDark} />
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.primaryDark }}>
+                    Canlı market fiyatları güncelleniyor…
+                  </Text>
+                </View>
+              ) : null}
               <Pressable
                 onPress={() =>
                   router.push({

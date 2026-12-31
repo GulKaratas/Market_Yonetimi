@@ -37,10 +37,10 @@ export interface LivePriceLocation {
   distance: number;
 }
 
-/** Varsayılan konum: İstanbul. */
+/** Varsayılan konum: Uşak. */
 export const DEFAULT_LIVE_LOCATION: LivePriceLocation = {
-  latitude: 41.0082,
-  longitude: 28.9784,
+  latitude: 38.6823,
+  longitude: 29.4082,
   distance: 15,
 };
 
@@ -84,8 +84,13 @@ function asFiniteNumber(value: unknown, fallback: number): number {
 
 export function sanitizeLiveLocation(raw: unknown): LivePriceLocation {
   const parsed = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<LivePriceLocation>;
-  const latitude = asFiniteNumber(parsed.latitude, DEFAULT_LIVE_LOCATION.latitude);
-  const longitude = asFiniteNumber(parsed.longitude, DEFAULT_LIVE_LOCATION.longitude);
+  const rawLat = asFiniteNumber(parsed.latitude, DEFAULT_LIVE_LOCATION.latitude);
+  const rawLon = asFiniteNumber(parsed.longitude, DEFAULT_LIVE_LOCATION.longitude);
+  // Eski varsayılan İstanbul koordinatı kayıtlıysa otomatik olarak Uşak'a güncelle.
+  const isLegacyIstanbul =
+    Math.abs(rawLat - 41.0082) < 0.001 && Math.abs(rawLon - 28.9784) < 0.001;
+  const latitude = isLegacyIstanbul ? DEFAULT_LIVE_LOCATION.latitude : rawLat;
+  const longitude = isLegacyIstanbul ? DEFAULT_LIVE_LOCATION.longitude : rawLon;
   const distance = asFiniteNumber(parsed.distance, DEFAULT_LIVE_LOCATION.distance);
   return {
     latitude: Math.min(90, Math.max(-90, latitude)),

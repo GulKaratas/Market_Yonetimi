@@ -326,12 +326,6 @@ export default function CompareScreen() {
             backgroundColor={colors.surface}
             accessibilityLabel="Karşılaştırmayı paylaş"
           />
-          <CircleIconButton
-            icon={RefreshCw}
-            onPress={handleRefresh}
-            backgroundColor={colors.surface}
-            accessibilityLabel="Fiyatları yenile"
-          />
         </View>
 
         <SearchBar
@@ -465,28 +459,14 @@ export default function CompareScreen() {
               </View>
             ) : null}
 
-            <Pressable
-              onPress={() => void handleLiveFetch()}
-              disabled={liveBusy}
-              style={({ pressed }) => [
-                styles.liveButton,
-                { opacity: liveBusy ? 0.65 : pressed ? 0.92 : 1 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Canlı fiyatları marketfiyati.org.tr üzerinden yenile"
-              accessibilityState={{ disabled: liveBusy, busy: liveBusy }}
-            >
-              {liveBusy ? (
-                <ActivityIndicator size="small" color={colors.white} />
-              ) : (
-                <RefreshCw size={18} color={colors.white} strokeWidth={2.4} />
-              )}
-              <Text style={styles.addPriceButtonText}>
-                {liveBusy
-                  ? 'Canlı fiyatlar güncelleniyor…'
-                  : 'Şimdi Yenile (Otomatik güncellenir)'}
-              </Text>
-            </Pressable>
+            {liveBusy ? (
+              <View style={styles.autoSyncRow}>
+                <ActivityIndicator size="small" color={colors.primaryDark} />
+                <Text style={styles.autoSyncText}>
+                  Uşak çevresi canlı market fiyatları güncelleniyor…
+                </Text>
+              </View>
+            ) : null}
 
             <Pressable
               onPress={() => setFormOpen((v) => !v)}
@@ -896,6 +876,15 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   quickEditSaveText: { fontSize: 14, fontWeight: '800', color: colors.white },
+  autoSyncRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  autoSyncText: { fontSize: 12.5, fontWeight: '700', color: colors.primaryDark },
   discountBadge: {
     backgroundColor: colors.dangerSoft,
     paddingHorizontal: 7,

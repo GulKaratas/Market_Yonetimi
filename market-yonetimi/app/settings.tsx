@@ -69,6 +69,7 @@ import { colors, radius, shadowCard, spacing } from '../src/theme/theme';
 import { initialsOf } from '../src/utils/text';
 
 const CITY_PRESETS: { label: string; location: LivePriceLocation }[] = [
+  { label: 'Uşak', location: { latitude: 38.6823, longitude: 29.4082, distance: 15 } },
   { label: 'İstanbul', location: { latitude: 41.0082, longitude: 28.9784, distance: 15 } },
   { label: 'Ankara', location: { latitude: 39.9334, longitude: 32.8597, distance: 15 } },
   { label: 'İzmir', location: { latitude: 38.4237, longitude: 27.1428, distance: 15 } },
@@ -868,7 +869,7 @@ export default function SettingsScreen() {
               </Text>
             </Pressable>
             <Text style={styles.coordHint}>
-              Varsayılan: İstanbul (41,0082 / 28,9784, 15 km). Konum yalnızca
+              Varsayılan: Uşak (38,6823 / 29,4082, 15 km). Konum yalnızca
               canlı fiyat aramasında kullanılır.
             </Text>
           </View>
