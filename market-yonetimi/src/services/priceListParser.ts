@@ -31,24 +31,30 @@ function extensionOf(fileName: string): string {
 
 function dedupeKey(row: ImportedPriceRow): string {
   const barcode = normalizeBarcode(row.barcode);
-  return barcode ? `b:${barcode}` : `n:${foldText(row.name)}`;
+  const foldedName = foldText(row.name);
+  if (barcode && foldedName) return `bn:${barcode}|${foldedName}`;
+  return barcode ? `b:${barcode}` : `n:${foldedName}`;
+}
+
+function sheetPriority(name: string): number {
+  const key = foldText(name);
+  if (key === 'bakkal') return 0;
+  if (key.includes('bakkal') || key.includes('market') || key.includes('perakende')) return 1;
+  if (key.includes('edt') || key.includes('toptan') || key.includes('horeca')) return 3;
+  return 2;
 }
 
 /**
- * Excel sayfalarını okur: BAKKAL sayfası varsa önce o, sonra diğer
- * sayfalar; mükerrer barkodlar (veya barkodsuz aynı adlar) tekilleştirilir.
- * Boş/`- TL` satış fiyatları alışın %20 fazlası olarak türetilir,
- * birleşik kategori hücreleri aşağı doldurulur (bkz. rowsFromTable).
+ * Excel sayfalarını okur: BAKKAL / perakende sayfası varsa önce o, sonra diğer
+ * sayfalar; aynı ürün (barkod + ad) diğer sayfada tekrarlanıyorsa atlanır.
+ * Aynı sayfada aynı barkodlu farklı ambalaj çeşitleri (ör. LEAF) korunur.
  */
 function rowsFromExcelSheets(
   sheets: ExcelSheet[],
 ): { rows: ImportedPriceRow[]; skipped: number } {
-  const ordered = [...sheets].sort((a, b) => {
-    const aBakkal = foldText(a.name) === 'bakkal' ? 0 : 1;
-    const bBakkal = foldText(b.name) === 'bakkal' ? 0 : 1;
-    return aBakkal - bBakkal;
-  });
-  const seen = new Set<string>();
+  const ordered = [...sheets].sort((a, b) => sheetPriority(a.name) - sheetPriority(b.name));
+  const seenExact = new Set<string>();
+  const seenBarcodesPrevSheets = new Set<string>();
   const rows: ImportedPriceRow[] = [];
   let skipped = 0;
   for (const sheet of ordered) {
@@ -57,15 +63,19 @@ function rowsFromExcelSheets(
       fillCategoryDown: true,
     });
     skipped += sheetSkipped;
+    const thisSheetBarcodes = new Set<string>();
     for (const row of sheetRows) {
-      const key = dedupeKey(row);
-      if (seen.has(key)) {
+      const barcode = normalizeBarcode(row.barcode);
+      const exactKey = dedupeKey(row);
+      if (seenExact.has(exactKey) || (barcode && seenBarcodesPrevSheets.has(barcode))) {
         skipped += 1;
         continue;
       }
-      seen.add(key);
+      seenExact.add(exactKey);
+      if (barcode) thisSheetBarcodes.add(barcode);
       rows.push(row);
     }
+    for (const bc of thisSheetBarcodes) seenBarcodesPrevSheets.add(bc);
   }
   return { rows, skipped };
 }

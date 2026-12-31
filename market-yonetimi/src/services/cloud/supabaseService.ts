@@ -330,14 +330,34 @@ export async function testCloudConnection(
   return { ok: true, productCount: products?.length ?? 0, marketName };
 }
 
+/** PostgREST'in 1000 satırlık varsayılan sayfa sınırını aşmak için tüm sayfaları okur. */
+async function supabaseSelectAll<T>(
+  config: CloudConfig,
+  basePath: string,
+  pageSize = 1000,
+): Promise<T[]> {
+  const sep = basePath.includes('?') ? '&' : '?';
+  const all: T[] = [];
+  for (let offset = 0; offset < 20_000; offset += pageSize) {
+    const page = await supabaseRequest<T[]>(
+      config,
+      `${basePath}${sep}limit=${pageSize}&offset=${offset}`,
+    );
+    if (!Array.isArray(page) || page.length === 0) break;
+    all.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return all;
+}
+
 /** Tüm ortak veriyi tek seferde (3 paralel istek) buluttan çeker. */
 export async function fetchCloudState(): Promise<StoredState | null> {
   const config = await getCloudConfig();
   if (!config) return null;
 
   const [productRows, historyRows, settingsRows] = await Promise.all([
-    supabaseRequest<CloudProductRow[]>(config, 'products?select=*&order=created_at.desc'),
-    supabaseRequest<CloudHistoryRow[]>(config, 'price_history?select=*&order=changed_at.asc'),
+    supabaseSelectAll<CloudProductRow>(config, 'products?select=*&order=created_at.desc'),
+    supabaseSelectAll<CloudHistoryRow>(config, 'price_history?select=*&order=changed_at.asc'),
     supabaseRequest<CloudSettingsRow[]>(config, 'store_settings?id=eq.default&select=*'),
   ]);
 
@@ -424,8 +444,10 @@ export async function fetchCloudCompetitorPrices(
   if (!config) return null;
   const query = productId
     ? `competitor_prices?product_id=eq.${encodeURIComponent(productId)}&select=*&order=price.asc`
-    : 'competitor_prices?select=*&order=price.asc';
-  const rows = await supabaseRequest<CloudCompetitorRow[]>(config, query);
+    : 'competitor_prices?select=*&order=product_id.asc,price.asc';
+  const rows = productId
+    ? await supabaseRequest<CloudCompetitorRow[]>(config, query)
+    : await supabaseSelectAll<CloudCompetitorRow>(config, query);
   return (rows ?? []).map(fromCloudCompetitor);
 }
 

@@ -17,6 +17,7 @@ import {
   sqliteInsertProduct,
   sqliteLoadProducts,
   sqliteSaveMarketName,
+  sqliteSyncCloudCompetitorPrices,
   sqliteUpdateProduct,
 } from './storage/sqliteStorage';
 import { ApiError } from '../types/api';
@@ -38,6 +39,7 @@ import { categoryService } from './categoryService';
 import {
   bulkUpsertCloudProducts,
   deleteCloudProduct,
+  fetchCloudCompetitorPrices,
   fetchCloudState,
   isCloudEnabled,
   saveCloudMarketName,
@@ -111,6 +113,27 @@ export const productService = {
       try {
         const cloud = await fetchCloudState();
         if (cloud) {
+          // Buluttaki rakip market fiyatlarını da yerel SQLite'a eşitle (eski bayat API kayıtlarını temizleyerek).
+          void fetchCloudCompetitorPrices()
+            .then((cloudComp) => {
+              if (cloudComp && cloudComp.length > 0) {
+                return sqliteSyncCloudCompetitorPrices(
+                  cloudComp.map((r) => ({
+                    productId: r.productId,
+                    barcode: r.barcode,
+                    marketName: r.marketName,
+                    marketId: r.marketId,
+                    source: r.source,
+                    price: r.price,
+                    previousPrice: r.previousPrice,
+                    discount: r.discount,
+                    promotionText: r.promotionText,
+                    updatedAt: r.updatedAt,
+                  })),
+                );
+              }
+            })
+            .catch(() => undefined);
           if (cloud.products.length > 0) {
             await saveStoredState(cloud).catch(() => undefined);
             return cloud;

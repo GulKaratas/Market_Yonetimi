@@ -1,8 +1,8 @@
 import type { Product } from '../types';
 import { round2 } from '../utils/money';
 import { foldText, normalizeBarcode } from '../utils/text';
-import type { ImportedPriceRow } from './priceListText';
-import { findByBarcode, productService } from './productService';
+import { inferBrandFromName, type ImportedPriceRow } from './priceListText';
+import { productService } from './productService';
 
 export type PriceImportMatchType = 'barcode' | 'name' | null;
 
@@ -102,11 +102,21 @@ function matchProduct(
   row: ImportedPriceRow,
   products: Product[],
 ): { product: Product | null; matchType: PriceImportMatchType; skipReason?: string } {
-  if (row.barcode) {
-    const byBarcode = findByBarcode(products, row.barcode);
-    if (byBarcode) return { product: byBarcode, matchType: 'barcode' };
-  }
   const foldedName = foldText(row.name);
+  if (row.barcode) {
+    const targetBc = normalizeBarcode(row.barcode);
+    const sameBarcode = products.filter((p) => normalizeBarcode(p.barcode) === targetBc);
+    if (sameBarcode.length === 1) {
+      return { product: sameBarcode[0], matchType: 'barcode' };
+    }
+    if (sameBarcode.length > 1) {
+      // Aynı barkodu paylaşan çeşitler (ör. LEAF / Kalın Kangal) varsa ada göre eşle.
+      const exactName = foldedName
+        ? sameBarcode.find((p) => foldText(p.name) === foldedName)
+        : undefined;
+      return { product: exactName ?? sameBarcode[0], matchType: 'barcode' };
+    }
+  }
   if (foldedName) {
     const byName = products.filter((p) => foldText(p.name) === foldedName);
     if (byName.length === 1) return { product: byName[0], matchType: 'name' };
@@ -279,17 +289,23 @@ export async function applyPriceImport(
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       const salePrice = entry.newSalePrice ?? entry.row.salePrice ?? entry.row.purchasePrice ?? 0;
-      await productService.create({
-        name: entry.row.name.trim(),
-        barcode: entry.row.barcode,
-        brand: entry.row.brand ?? '',
-        category: entry.row.category?.trim() ? entry.row.category.trim() : 'Diğer',
-        unit: 'Adet',
-        purchasePrice: entry.row.purchasePrice ?? salePrice,
-        salePrice,
-        stockQuantity: 0,
-      });
-      created += 1;
+      const inferredBrand = entry.row.brand?.trim() || inferBrandFromName(entry.row.name);
+      try {
+        await productService.create({
+          name: entry.row.name.trim(),
+          barcode: entry.row.barcode,
+          brand: inferredBrand,
+          category: entry.row.category?.trim() ? entry.row.category.trim() : 'Diğer',
+          unit: 'Adet',
+          purchasePrice: entry.row.purchasePrice ?? salePrice,
+          salePrice,
+          stockQuantity: 0,
+        });
+        created += 1;
+      } catch (err) {
+        // Mükerrer barkod vb. tek satır hatası tüm toplu içe aktarmayı kesmesin.
+        console.warn('Satır eklenemedi, atlanıyor:', entry.row.name, err);
+      }
     }
     skipped -= created;
   }

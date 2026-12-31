@@ -21,5 +21,5 @@ export const UNITS = [
 ] as const;
 
 export const ALL_FILTER = 'Tümü';
-export const DEFAULT_MARKET_NAME = 'Bizim Market';
+export const DEFAULT_MARKET_NAME = 'Karataş Market';
 export const CURRENCY_SYMBOL = '₺';

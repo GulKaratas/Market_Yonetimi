@@ -3,6 +3,7 @@ import { isApiMode } from '../config/environment';
 import { DEFAULT_MARKET_NAME } from '../constants';
 import { seedAllHistory, seedProducts } from '../services/mock/products';
 import {
+  sqliteClearApiCompetitorPrices,
   sqliteClearState,
   sqliteDeleteMeta,
   sqliteGetMeta,
@@ -32,7 +33,7 @@ const META_SEED_VERSION = 'catalog_seed_version';
  * değiştirilir; kullanıcının kendi ürünleri varsa veri korunur ve
  * katalog Ayarlar’daki "Kataloğu Yenile" ile yenilenebilir.
  */
-export const CATALOG_SEED_VERSION = 'seher-gida-bakkal-v1';
+export const CATALOG_SEED_VERSION = 'seher-gida-bakkal-2026-12-v2';
 
 const LEGACY_DEMO_PRODUCT_IDS = new Set([
   'p-coke-1l',
@@ -199,6 +200,8 @@ async function ensureCatalogSeedCurrent(): Promise<void> {
       seed.marketName = current.marketName;
       await sqliteReplaceState(seed);
     }
+    // Eski sürümde hatalı gramajla önbelleklenmiş rakip fiyatlarını bir kez temizle.
+    await sqliteClearApiCompetitorPrices().catch(() => undefined);
     await sqliteSetMeta(META_SEED_VERSION, CATALOG_SEED_VERSION);
   } catch {
     // Sürüm denetimi açılışı engellemesin; katalog yine de seed’den gelir.

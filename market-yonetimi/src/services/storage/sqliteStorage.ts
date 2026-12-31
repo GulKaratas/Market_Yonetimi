@@ -981,6 +981,7 @@ export interface UpsertCompetitorPriceInput {
   /** Verilmezse 'local' (elle girilen fiyat) varsayılır. */
   source?: CompetitorPriceSource;
   price: number;
+  previousPrice?: number;
   discount?: boolean;
   promotionText?: string;
   /** Verilirse updated_at olarak kullanılır (canlı API'nin indexTime'ı). */
@@ -1054,9 +1055,11 @@ async function upsertCompetitorPriceRow(
   }
   if (existing) {
     const nextPrev =
-      round2(existing.price) !== price
-        ? round2(existing.price)
-        : existing.previousPrice ?? null;
+      input.previousPrice !== undefined
+        ? round2(input.previousPrice)
+        : round2(existing.price) !== price
+          ? round2(existing.price)
+          : existing.previousPrice ?? null;
     await db.runAsync(
       'UPDATE competitor_prices SET market_name = ?, market_id = ?, source = ?, price = ?, previous_price = ?, discount = ?, promotion_text = ?, barcode = ?, updated_at = ? WHERE id = ?',
       marketName,
@@ -1085,6 +1088,7 @@ async function upsertCompetitorPriceRow(
     };
   }
   const id = makeId('cp');
+  const prevVal = input.previousPrice !== undefined ? round2(input.previousPrice) : null;
   await db.runAsync(
     'INSERT INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, previous_price, discount, promotion_text, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id,
@@ -1094,7 +1098,7 @@ async function upsertCompetitorPriceRow(
     marketId,
     source,
     price,
-    null,
+    prevVal,
     discountInt,
     promotionText,
     now,
@@ -1107,6 +1111,7 @@ async function upsertCompetitorPriceRow(
     marketId,
     source,
     price,
+    previousPrice: prevVal ?? undefined,
     discount: Boolean(discountInt),
     promotionText: promotionText ?? undefined,
     updatedAt: now,
@@ -1147,6 +1152,31 @@ export async function sqliteUpsertCompetitorPricesBatch(
       }
     });
     return saved;
+  });
+}
+
+/**
+ * Buluttan gelen güncel rakip fiyatlarını yerel SQLite ile birebir eşitler:
+ * eski/bayat API fiyatlarını temizler, elle girilen yerel ('local') kayıtları korur.
+ */
+export async function sqliteSyncCloudCompetitorPrices(
+  inputs: UpsertCompetitorPriceInput[],
+): Promise<void> {
+  return serializeCompetitorWrite(async () => {
+    const db = await getDatabase();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync("DELETE FROM competitor_prices WHERE source <> 'local'");
+      for (const input of inputs) {
+        await upsertCompetitorPriceRow(db, input);
+      }
+    });
+  });
+}
+
+export async function sqliteClearApiCompetitorPrices(): Promise<void> {
+  return serializeCompetitorWrite(async () => {
+    const db = await getDatabase();
+    await db.runAsync("DELETE FROM competitor_prices WHERE source <> 'local'");
   });
 }
 

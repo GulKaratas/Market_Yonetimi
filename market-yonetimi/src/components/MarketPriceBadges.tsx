@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
   getMarketVisual,
@@ -7,7 +8,14 @@ import {
   shortLabelForMarketName,
 } from '../data/markets';
 import { competitorRecordToMarketPrice } from '../services/marketPriceService';
-import { sqliteLoadCompetitorPrices } from '../services/storage/sqliteStorage';
+import {
+  fetchCloudCompetitorPrices,
+  isCloudEnabled,
+} from '../services/cloud/supabaseService';
+import {
+  sqliteLoadCompetitorPrices,
+  sqliteSyncCloudCompetitorPrices,
+} from '../services/storage/sqliteStorage';
 import { colors, radius, spacing } from '../theme/theme';
 import type { MarketPrice, Product } from '../types';
 import { formatTL } from '../utils/money';
@@ -80,33 +88,74 @@ export function MarketPriceBadges({
 
 export type CompetitorPricesByProduct = Map<string, MarketPrice[]>;
 
+let lastCloudCompPullAt = 0;
+
 /**
  * Tüm kayıtlı rakip fiyatlarını tek seferde yükleyip ürün kimliğine göre
- * gruplar. `refreshTick` değişince yeniden yükler (canlı çekim sonrası).
+ * gruplar. `refreshTick` değişince veya ekrana dönülünce yeniden yükler;
+ * bulut aktifse rakip fiyatlarını da yerel önbellekle eşitler.
  */
 export function useCompetitorPricesByProduct(
   refreshTick = 0,
 ): CompetitorPricesByProduct {
   const [byProduct, setByProduct] = useState<CompetitorPricesByProduct>(new Map());
 
+  const loadLocal = useCallback(async (isAlive: () => boolean) => {
+    const rows = await sqliteLoadCompetitorPrices().catch(() => []);
+    if (!isAlive()) return;
+    const map: CompetitorPricesByProduct = new Map();
+    for (const row of rows) {
+      const list = map.get(row.productId) ?? [];
+      list.push(competitorRecordToMarketPrice(row));
+      map.set(row.productId, list);
+    }
+    setByProduct(map);
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    sqliteLoadCompetitorPrices()
-      .then((rows) => {
-        if (!alive) return;
-        const map: CompetitorPricesByProduct = new Map();
-        for (const row of rows) {
-          const list = map.get(row.productId) ?? [];
-          list.push(competitorRecordToMarketPrice(row));
-          map.set(row.productId, list);
-        }
-        setByProduct(map);
-      })
-      .catch(() => undefined);
+    const isAlive = () => alive;
+    void loadLocal(isAlive);
+
+    // 2 dakikada bir buluttaki güncel rakip fiyatlarını yerel SQLite'a çek.
+    if (Date.now() - lastCloudCompPullAt > 120_000) {
+      lastCloudCompPullAt = Date.now();
+      void isCloudEnabled()
+        .then((enabled) => (enabled ? fetchCloudCompetitorPrices() : null))
+        .then(async (cloudRows) => {
+          if (!alive || !cloudRows || cloudRows.length === 0) return;
+          await sqliteSyncCloudCompetitorPrices(
+            cloudRows.map((r) => ({
+              productId: r.productId,
+              barcode: r.barcode,
+              marketName: r.marketName,
+              marketId: r.marketId,
+              source: r.source,
+              price: r.price,
+              previousPrice: r.previousPrice,
+              discount: r.discount,
+              promotionText: r.promotionText,
+              updatedAt: r.updatedAt,
+            })),
+          ).catch(() => undefined);
+          await loadLocal(isAlive);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       alive = false;
     };
-  }, [refreshTick]);
+  }, [refreshTick, loadLocal]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      void loadLocal(() => alive);
+      return () => {
+        alive = false;
+      };
+    }, [loadLocal]),
+  );
 
   return byProduct;
 }

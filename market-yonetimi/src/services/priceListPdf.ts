@@ -247,21 +247,27 @@ function streamTextLines(content: string): string[] {
         newline();
       } else if (operator === 'Td' || operator === 'TD') {
         const [tx = 0, ty = 0] = lastNumbers().slice(-2);
-        if (ty !== 0) {
+        if (Math.abs(ty) > 1.5) {
           newline();
           posX = tx;
           posY = (posY ?? 0) + ty;
         } else {
-          if (tx > 0 && current.length > 0 && !current.endsWith(' ')) current += ' ';
+          if (tx > 25 && current.length > 0 && !current.endsWith('\t')) {
+            current += '\t';
+          } else if (tx > 0 && current.length > 0 && !current.endsWith(' ') && !current.endsWith('\t')) {
+            current += ' ';
+          }
           posX += tx;
         }
       } else if (operator === 'Tm') {
         const parts = lastNumbers().slice(-6);
         if (parts.length >= 6 && current.trim().length > 0) {
           const [e, f] = [parts[4], parts[5]];
-          if (posY !== null && f !== posY) {
+          if (posY !== null && Math.abs(f - posY) > 1.5) {
             newline();
-          } else if (e > posX + 2 && !current.endsWith(' ')) {
+          } else if (e > posX + 25 && !current.endsWith('\t')) {
+            current += '\t';
+          } else if (e > posX + 2 && !current.endsWith(' ') && !current.endsWith('\t')) {
             current += ' ';
           }
           posX = e;
@@ -283,5 +289,5 @@ export function extractPdfTextLines(bytes: Uint8Array): string[] {
   for (const stream of contentStreams(bytes)) {
     lines.push(...streamTextLines(stream.text));
   }
-  return lines.map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return lines.map((line) => line.replace(/[ ]+/g, ' ').trim()).filter(Boolean);
 }

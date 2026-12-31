@@ -60,10 +60,10 @@ function attr(tag: string, name: string): string {
   return match ? decodeEntities(match[1] ?? match[2] ?? '') : '';
 }
 
-/** XML (<t>…) içindeki metin düğümlerini birleştirir. */
+/** XML (<t> veya <x:t>…) içindeki metin düğümlerini birleştirir. */
 function xmlText(fragment: string): string {
   let text = '';
-  for (const match of fragment.matchAll(/<t[^>]*>([^<]*)<\/t>/g)) {
+  for (const match of fragment.matchAll(/<(?:[a-zA-Z0-9_]+:)?t\b[^>]*>([^<]*)<\/(?:[a-zA-Z0-9_]+:)?t>/g)) {
     text += match[1];
   }
   return decodeEntities(text).replace(/\s+/g, ' ').trim();
@@ -80,12 +80,14 @@ function colIndexFromRef(ref: string): number {
 }
 
 function numberToCellString(raw: string): string {
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return raw.trim();
+  const trimmed = raw.trim();
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return trimmed;
   if (Number.isInteger(value) && Math.abs(value) < 1e15) return String(value);
-  // Excel XML'deki ham ondalık sayılar (ör. 40.804 -> 40.8) 3 basamaklı
-  // olduğu için Türkçe binlik ayırıcı (40.804) sanılmasın diye 2 haneye yuvarla.
-  return String(Math.round(value * 100) / 100);
+  // Excel XML'deki ham ondalık sayılar (ör. 40.804 -> 40.8, 159.07499999999999 -> 159.08)
+  // 3 basamaklı olduğu için Türkçe binlik ayırıcı sanılmasın diye 2 haneye yuvarla.
+  const adjusted = value + Math.sign(value) * Math.abs(value) * 1e-12;
+  return String(Math.round(adjusted * 100) / 100);
 }
 
 type SparseGrid = Map<number, Map<number, string>>;
@@ -140,7 +142,7 @@ function parseSharedStrings(files: Record<string, Uint8Array>): string[] {
   if (!bytes) return [];
   const xml = decodeXmlBytes(bytes);
   const strings: string[] = [];
-  for (const match of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
+  for (const match of xml.matchAll(/<(?:[a-zA-Z0-9_]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_]+:)?si>/g)) {
     strings.push(xmlText(match[1]));
   }
   return strings;
@@ -166,7 +168,7 @@ function resolveSheetRefs(files: Record<string, Uint8Array>): SheetRef[] {
       }
     }
     const workbookXml = decodeXmlBytes(workbookBytes);
-    for (const match of workbookXml.matchAll(/<sheet\b([^>]*?)(?:\/>|>[\s\S]*?<\/sheet>)/g)) {
+    for (const match of workbookXml.matchAll(/<(?:[a-zA-Z0-9_]+:)?sheet\b([^>]*?)(?:\/>|>[\s\S]*?<\/(?:[a-zA-Z0-9_]+:)?sheet>)/g)) {
       const rid = attr(match[1], 'r:id') || attr(match[1], 'id');
       const target = rels.get(rid) ?? '';
       if (!target) continue;
@@ -190,9 +192,12 @@ function resolveSheetRefs(files: Record<string, Uint8Array>): SheetRef[] {
 
 function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
   const cells: SparseGrid = new Map();
-  const cellPattern = /<c\b([^>]*)\/>|<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+  const cellPattern =
+    /<(?:[a-zA-Z0-9_]+:)?c\b([^>]*)\/>|<(?:[a-zA-Z0-9_]+:)?c\b([^>]*)>([\s\S]*?)<\/(?:[a-zA-Z0-9_]+:)?c>/g;
 
-  for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+  for (const rowMatch of xml.matchAll(
+    /<(?:[a-zA-Z0-9_]+:)?row\b([^>]*)>([\s\S]*?)<\/(?:[a-zA-Z0-9_]+:)?row>/g,
+  )) {
     const rowAttr = Number(attr(rowMatch[1], 'r'));
     let fallbackRow = cells.size;
     let nextCol = 0;
@@ -212,8 +217,8 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
       fallbackRow = row + 1;
 
       const type = attr(attrs, 't');
-      const valueMatch = /<v[^>]*>([^<]*)<\/v>/.exec(inner);
-      const rawValue = valueMatch ? decodeEntities(valueMatch[1]) : '';
+      const valueMatch = /<(?:[a-zA-Z0-9_]+:)?v\b[^>]*>([^<]*)<\/(?:[a-zA-Z0-9_]+:)?v>/.exec(inner);
+      const rawValue = valueMatch ? decodeEntities(valueMatch[1]).trim() : '';
       let text = '';
       if (type === 's') {
         const index = Number(rawValue);
@@ -221,7 +226,7 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
       } else if (type === 'inlineStr') {
         text = xmlText(inner);
       } else if (type === 'str' || type === 'e') {
-        text = rawValue.trim();
+        text = rawValue;
       } else if (rawValue !== '') {
         text = type === 'b' ? rawValue : numberToCellString(rawValue);
       }
@@ -230,7 +235,7 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
   }
 
   // Birleşik hücreler: sol üst hücrenin değeri aralığın tamamına yayılır.
-  for (const mergeMatch of xml.matchAll(/<mergeCell\b[^>]*\bref="([^"]+)"/g)) {
+  for (const mergeMatch of xml.matchAll(/<(?:[a-zA-Z0-9_]+:)?mergeCell\b[^>]*\bref="([^"]+)"/g)) {
     const bounds = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(mergeMatch[1].trim());
     if (!bounds) continue;
     const c1 = colIndexFromRef(bounds[1]);

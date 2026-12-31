@@ -206,12 +206,76 @@ function isExplicitBarcodeHeader(cell: string): boolean {
   );
 }
 
-function headerField(cell: string): TableField | null {
-  const key = foldText(cell).replace(/[^a-z0-9]/g, '');
-  if (!key) return null;
-  if (isExplicitBarcodeHeader(cell)) return 'barcode';
-  // KDV Oranı, kar, marj, gramaj, koli içi gibi sütunlar fiyat/ad sanılmamalı.
-  if (
+const KNOWN_BRAND_PREFIXES: [string, string][] = [
+  ['İÇİMİNO', 'İçimino'],
+  ['ICIMINO', 'İçimino'],
+  ['İÇİM', 'İçim'],
+  ['ICIM', 'İçim'],
+  ['ICE BREAK', 'Ice Break'],
+  ['PRESIDENT', 'President'],
+  ['ALPİMİLK', 'Alpimilk'],
+  ['ALPIMILK', 'Alpimilk'],
+  ['DOLCİA', 'Dolcia'],
+  ['DOLCIA', 'Dolcia'],
+  ['MASTERINI', 'Masterini'],
+  ['MASTERİNİ', 'Masterini'],
+  ['NAMET', 'Namet'],
+  ['SOFRAM', 'Sofram'],
+  ['SÜTAŞ', 'Sütaş'],
+  ['SUTAS', 'Sütaş'],
+  ['PINAR', 'Pınar'],
+  ['ÜLKER', 'Ülker'],
+  ['ULKER', 'Ülker'],
+  ['TORKU', 'Torku'],
+  ['YÖRSAN', 'Yörsan'],
+  ['YORSAN', 'Yörsan'],
+  ['MARET', 'Maret'],
+  ['POLONEZ', 'Polonez'],
+  ['DANONE', 'Danone'],
+  ['ACTİVİA', 'Activia'],
+  ['COCA COLA', 'Coca-Cola'],
+  ['COCA-COLA', 'Coca-Cola'],
+  ['PEPSİ', 'Pepsi'],
+  ['FANTA', 'Fanta'],
+  ['SPRİTE', 'Sprite'],
+  ['ERİKLİ', 'Erikli'],
+  ['NESTLE', 'Nestle'],
+  ['ETİ', 'Eti'],
+  ['SEK', 'Sek'],
+  ['TAT', 'Tat'],
+  ['HEINZ', 'Heinz'],
+  ['CALVE', 'Calve'],
+  ['BANVİT', 'Banvit'],
+  ['ŞENPİLİÇ', 'Şenpiliç'],
+  ['CP', 'CP'],
+  ['EKER', 'Eker'],
+  ['YAYLA', 'Yayla'],
+  ['DOĞADAN', 'Doğadan'],
+  ['ÇAYKUR', 'Çaykur'],
+  ['LİPTON', 'Lipton'],
+  ['DOST', 'Dost'],
+  ['BİRŞAH', 'Birşah'],
+  ['TARIM KREDİ', 'Tarım Kredi'],
+];
+
+/** Marka sütunu yoksa ürün adından markayı tahmin eder. */
+export function inferBrandFromName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '';
+  const folded = foldText(trimmed);
+  for (const [prefix, label] of KNOWN_BRAND_PREFIXES) {
+    const fPrefix = foldText(prefix);
+    if (folded === fPrefix || folded.startsWith(`${fPrefix} `) || folded.startsWith(`${fPrefix}-`)) {
+      return label;
+    }
+  }
+  const first = trimmed.split(/\s+/)[0] ?? '';
+  if (first.length < 2 || /^\d/.test(first)) return '';
+  return first.charAt(0).toLocaleUpperCase('tr-TR') + first.slice(1).toLocaleLowerCase('tr-TR');
+}
+
+function isExcludedHeader(key: string): boolean {
+  return (
     key.includes('oran') ||
     key === 'kdv' ||
     key === 'kdvorani' ||
@@ -221,24 +285,71 @@ function headerField(cell: string): TableField | null {
     key === 'birim' ||
     key === 'kar' ||
     key === 'kartl' ||
-    key === 'marj'
-  ) {
-    return null;
+    key.startsWith('kar') && key.length <= 5 ||
+    key.includes('marj') ||
+    key.includes('iskonto') ||
+    key.includes('isk') ||
+    key.includes('destek') ||
+    key.includes('fark') ||
+    key.includes('butce') ||
+    key.includes('ciro') ||
+    key.includes('siparis') ||
+    key.includes('calismasart') ||
+    key.includes('stok') ||
+    key.includes('toplam')
+  );
+}
+
+/**
+ * Başlık hücresini (TableField, öncelik puanı) olarak puanlar.
+ * Yüksek puanlı sütun her zaman düşük puanlıyı geçer:
+ * ör. "KDV Dahil (Adet)" alış sütunu, "KDV Hariç"i geçer;
+ * "Azami Satış Fiyatı", genel "Fiyat" sütununu geçer.
+ */
+function headerFieldScore(cell: string): { field: TableField; score: number } | null {
+  const key = foldText(cell).replace(/[^a-z0-9]/g, '');
+  if (!key) return null;
+  if (isExplicitBarcodeHeader(cell)) return { field: 'barcode', score: 100 };
+  if (isExcludedHeader(key)) return null;
+
+  const isSatis =
+    key.includes('satis') ||
+    key.includes('azami') ||
+    key.includes('tavsiye') ||
+    key.includes('raf') ||
+    (key.includes('perakende') && !key.includes('alis') && !key.includes('maliyet'));
+  const isAlis =
+    key.includes('alis') ||
+    key.includes('maliyet') ||
+    key.includes('toptan') ||
+    key.includes('tedarik') ||
+    key.includes('gelis');
+  const isKdvDahil = key.includes('kdvdahil') || key.includes('dahil');
+  const isKdvHaric = key.includes('kdvharic') || key.includes('haric');
+
+  if (isSatis) {
+    let score = 70;
+    if (key.includes('azami') || key.includes('tavsiye')) score += 20;
+    if (key.includes('satis')) score += 15;
+    if (isKdvDahil) score += 10;
+    if (isKdvHaric) score -= 15;
+    return { field: 'salePrice', score };
   }
-  // Satış önce: "KDV Dahil Satış Fiyatı" / "Azami Satış Fiyatı" alış sanılmamalı.
-  if (key.includes('satis') || key.includes('perakende') && !key.includes('alis') || key.includes('azami')) {
-    return 'salePrice';
+  if (isAlis || isKdvDahil || isKdvHaric) {
+    let score = 50;
+    if (isAlis) score += 15;
+    if (key.includes('net')) score += 10;
+    if (isKdvDahil) score += 30;
+    if (isKdvHaric) score -= 20;
+    if (key.includes('maliyet') && !isKdvDahil && !key.includes('alis')) score -= 10;
+    return { field: 'purchasePrice', score };
   }
-  if (key.includes('alis') || key.includes('maliyet') || key.includes('kdvdahil')) {
-    return 'purchasePrice';
+  if (key.includes('fiyat') || key.includes('tutar')) {
+    return { field: 'salePrice', score: 25 };
   }
-  if (key.includes('kdvharic')) return 'purchasePrice';
-  if (key.includes('fiyat')) return 'salePrice';
-  if (key.includes('kategori')) return 'category';
-  if (key.includes('marka') || key === 'brand' || key === 'uretici') return 'brand';
-  // Düz "Kod" / "Ürün Kodu" zayıf bir barkod işaretidir; açık barkod sütunu
-  // varsa rowsFromTable bunu eler (bkz. explicit barkod üstünlüğü).
-  if (key.endsWith('kodu') || key === 'kod' || key === 'stokkodu') return 'barcode';
+  if (key.includes('kategori') || key.includes('grup')) return { field: 'category', score: 60 };
+  if (key.includes('marka') || key === 'brand' || key === 'uretici') return { field: 'brand', score: 60 };
+  if (key.endsWith('kodu') || key === 'kod' || key === 'stokkodu') return { field: 'barcode', score: 20 };
   if (
     key === 'urunadi' ||
     key === 'urunismi' ||
@@ -251,9 +362,13 @@ function headerField(cell: string): TableField | null {
     key.includes('malzeme') ||
     (key.includes('urun') && !key.includes('gram') && !key.includes('kod'))
   ) {
-    return 'name';
+    return { field: 'name', score: key.includes('urunadi') || key === 'name' ? 90 : 60 };
   }
   return null;
+}
+
+function headerField(cell: string): TableField | null {
+  return headerFieldScore(cell)?.field ?? null;
 }
 
 interface TableRowsResult {
@@ -368,34 +483,21 @@ export function rowsFromTable(
         .filter(Boolean)
         .join(' '),
     );
-    const fields = headerCells.map(headerField);
-    // Açık "Barkod" başlığı varsa düz "Kod" sütunu barkod sayılmaz
-    // (SEHER GIDA’daki iç ürün kodu gibi).
-    const explicitBarcodeIndex = headerCells.findIndex(isExplicitBarcodeHeader);
-    const kdvDahilPurchaseIndex = headerCells.findIndex((cell) => {
-      const k = foldText(cell).replace(/[^a-z0-9]/g, '');
-      return k.includes('kdvdahil') && !k.includes('satis') && !k.includes('azami');
-    });
-    const used = new Set<TableField>();
-    columnFor = fields.map((field, index) => {
-      if (!field || used.has(field)) return null;
-      if (
-        field === 'barcode' &&
-        explicitBarcodeIndex >= 0 &&
-        index !== explicitBarcodeIndex
-      ) {
-        return null;
+    // Her alan türü (name, barcode, purchasePrice, salePrice, brand, category)
+    // için en yüksek öncelikli sütunu seç (ilk gelen değil en doğru sütun kazanır).
+    const bestIndexByField = new Map<TableField, { index: number; score: number }>();
+    headerCells.forEach((cell, index) => {
+      const scored = headerFieldScore(cell);
+      if (!scored) return;
+      const existing = bestIndexByField.get(scored.field);
+      if (!existing || scored.score > existing.score) {
+        bestIndexByField.set(scored.field, { index, score: scored.score });
       }
-      if (
-        field === 'purchasePrice' &&
-        kdvDahilPurchaseIndex >= 0 &&
-        index !== kdvDahilPurchaseIndex
-      ) {
-        return null;
-      }
-      used.add(field);
-      return field;
     });
+    columnFor = Array<TableField | null>(maxCols).fill(null);
+    for (const [field, winner] of bestIndexByField.entries()) {
+      columnFor[winner.index] = field;
+    }
     dataStart = lastHeaderRow + 1;
   }
 
@@ -441,11 +543,14 @@ export function rowsFromTable(
       salePrice = suggestedSalePrice(purchasePrice);
     }
 
+    const rawBrand = cellAt('brand').trim();
+    const brand = rawBrand || inferBrandFromName(name) || undefined;
+
     rows.push({
       line: r + 1,
       name,
       barcode,
-      brand: cellAt('brand').trim() || undefined,
+      brand,
       category: category || undefined,
       purchasePrice,
       salePrice,
@@ -516,20 +621,23 @@ interface PriceMatch {
   value: number;
 }
 
-const PRICE_TOKEN = /\d[\d.\s]*,\d{1,2}|\d+\.\d{1,2}|\d{1,3}(?:\.\d{3})+|\d+/g;
+const PRICE_TOKEN = /\d{1,3}(?:\.\d{3})+,\d{1,2}|\d+,\d{1,2}|\d+\.\d{1,2}|\d{1,3}(?:\.\d{3})+|\d+/g;
 const BARCODE_TOKEN = /\b\d{8,14}\b/;
 
 /**
  * Satır sonundaki fiyatları bulur. Fiyat sonrası metin (birim/TL hariç)
- * harf içeriyorsa o sayı fiyat sayılmaz; böylece "Süt 1 L 24,75"
- * satırındaki "1" alış fiyatı sanılmaz.
+ * harf içeriyorsa o sayı fiyat sayılmaz; ayrıca harfe bitişik sayılar
+ * (ör. "500GRx18" içindeki "18") fiyat sayılmaz.
  */
 function trailingPrices(line: string): PriceMatch[] {
   const matches: PriceMatch[] = [];
   for (const match of line.matchAll(PRICE_TOKEN)) {
     const text = match[0];
+    if (match.index === undefined) continue;
+    const prevChar = match.index > 0 ? line[match.index - 1] : '';
+    if (prevChar && /[A-Za-zÇĞİÖŞÜçğıöşü×*]/.test(prevChar)) continue;
     const value = parsePriceValue(text);
-    if (value === undefined || match.index === undefined) continue;
+    if (value === undefined) continue;
     matches.push({ start: match.index, end: match.index + text.length, text, value });
   }
   const trailing: PriceMatch[] = [];
@@ -563,26 +671,60 @@ function cleanRowName(raw: string): string {
 }
 
 export function rowsFromLines(lines: string[]): TableRowsResult {
+  // PDF satırları tab (\t) ile sütun ayrımı içeriyorsa önce tablo ayrıştırıcısını dene.
+  if (lines.some((l) => l.includes('\t'))) {
+    const grid = lines.map((l) => l.split('\t'));
+    const maxCols = Math.max(0, ...grid.map((r) => r.length));
+    if (maxCols >= 3) {
+      const fromTable = rowsFromTable(grid, { fillCategoryDown: true });
+      if (fromTable.rows.length > 0) return fromTable;
+    }
+  }
+
   const rows: ImportedPriceRow[] = [];
   let skipped = 0;
 
   lines.forEach((rawLine, index) => {
-    const line = rawLine.trim();
+    const line = rawLine.replace(/\t+/g, ' ').trim();
     if (!line) return;
 
-    const barcodeMatch = BARCODE_TOKEN.exec(line);
+    // Satır sonundaki yüzde (ör. %20, 20%), negatif kâr (-14,25), #DIV/0! ve tek başına 0/-
+    // tedarikçi bülteni ek sütunlarını temizle ki satış fiyatı sanılmasın.
+    const cleanedLine = line
+      .replace(/#DIV\/0!/gi, ' ')
+      .replace(/(?:%\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?%)/g, ' ')
+      .replace(/(?:^|\s)-\s*\d+(?:[.,]\d+)?(?=\s|$)/g, ' ')
+      .replace(/(?:^|\s)0(?:[.,]0+)?(?=\s|$)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const barcodeMatch = BARCODE_TOKEN.exec(cleanedLine);
     const barcode = barcodeMatch ? barcodeMatch[0] : '';
     const withoutBarcode = barcodeMatch
-      ? `${line.slice(0, barcodeMatch.index)} ${line.slice(barcodeMatch.index + barcodeMatch[0].length)}`
-      : line;
+      ? `${cleanedLine.slice(0, barcodeMatch.index)} ${cleanedLine.slice(barcodeMatch.index + barcodeMatch[0].length)}`
+      : cleanedLine;
 
-    const prices = trailingPrices(withoutBarcode);
+    let prices = trailingPrices(withoutBarcode);
     if (prices.length === 0) {
       skipped += 1;
       return;
     }
 
-    // Delimited satırlarda ("ad;barkod;fiyat") barkod zaten çıkarıldı.
+    // Bülten PDF'lerinde satır sonunda KAR TL / MARJ (ör. 0,21) kalabilir:
+    // son sayı < 1 (oran) ve öncesinde 2+ fiyat varsa sondaki oranı at.
+    while (prices.length >= 3 && prices[prices.length - 1].value <= 1) {
+      prices = prices.slice(0, -1);
+    }
+    // Son sayı ≈ (önceki - ondan önceki) ise bu "KAR TL" sütunudur; at.
+    if (prices.length >= 3) {
+      const pLast = prices[prices.length - 1].value;
+      const pPrev = prices[prices.length - 2].value;
+      const pPrev2 = prices[prices.length - 3].value;
+      if (pPrev > pPrev2 && Math.abs(pPrev - pPrev2 - pLast) <= 0.15) {
+        prices = prices.slice(0, -1);
+      }
+    }
+
     const name = cleanRowName(withoutBarcode.slice(0, prices[0].start));
 
     if (!name && !barcode) {
@@ -596,6 +738,7 @@ export function rowsFromLines(lines: string[]): TableRowsResult {
       line: index + 1,
       name,
       barcode,
+      brand: inferBrandFromName(name) || undefined,
       purchasePrice,
       salePrice,
       raw: line,
