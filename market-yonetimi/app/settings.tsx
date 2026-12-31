@@ -37,7 +37,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConfirmModal } from '../src/components/ConfirmModal';
 import { BackButton, SectionHeader, type IconComponent } from '../src/components/primitives';
 import { useToast } from '../src/components/Toast';
-import { isMockMode } from '../src/config/environment';
+import { isApiMode, isMockMode, isSupabaseMode } from '../src/config/environment';
 import { apiConfig } from '../src/services/api/apiConfig';
 import {
   clearRuntimeCloudConfig,
@@ -471,7 +471,11 @@ export default function SettingsScreen() {
     { label: 'Kayıtlı Ürün', value: `${products.length} ürün` },
     {
       label: 'Veri Kaynağı',
-      value: isMockMode ? 'Yerel (SQLite)' : 'ASP.NET Core API',
+      value: isSupabaseMode
+        ? 'Aile Ortak Bulutu (Supabase)'
+        : isMockMode
+          ? 'Yerel (SQLite)'
+          : 'ASP.NET Core API',
     },
     {
       label: 'Fiyat Karşılaştırma',
@@ -527,7 +531,7 @@ export default function SettingsScreen() {
     {
       question: 'Rakip fiyatları nereden geliyor?',
       answer:
-        'BİM, A101, Tarım Kredi ve Migros fiyatları marketfiyati.org.tr üzerinden canlı çekilir (ürün detayı, Karşılaştırma ve Ürünlerim ekranlarındaki güncelle butonları). İstersen Karşılaştırma ekranından elle de fiyat girebilirsin. Çekilen ve girilen fiyatlar cihazda saklanır; sahte fiyat gösterilmez.',
+        'BİM, A101, Tarım Kredi, Migros, ŞOK, CarrefourSA ve Hakmar fiyatları marketfiyati.org.tr üzerinden otomatik canlı çekilir ve aile bulutuyla paylaşılır. İstersen Karşılaştırma ekranından elle de fiyat girebilirsin; sahte fiyat gösterilmez.',
     },
   ];
 
@@ -899,14 +903,20 @@ export default function SettingsScreen() {
                     { color: isMockMode ? colors.warning : colors.success },
                   ]}
                 >
-                  {isMockMode ? 'Mock Modu' : 'API Modu'}
+                  {isSupabaseMode
+                    ? 'Bulut Aktif'
+                    : isMockMode
+                      ? 'Yerel Mod'
+                      : 'API Modu'}
                 </Text>
               </View>
             </View>
             <Text style={styles.cloudDesc}>
-              {isMockMode
-                ? 'Veriler bu telefonda SQLite ile saklanır. Giriş gerekmez; uygulamayı açıp hemen çalışmaya başlarsın.'
-                : `Uygulama şu adrese bağlı: ${apiConfig.baseUrl}`}
+              {isSupabaseMode
+                ? 'Tüm ürünler ve canlı market fiyatları aile ortak bulutunda (Supabase) eşitlenir ve çevrimdışı için bu telefonda önbelleklenir.'
+                : isMockMode
+                  ? 'Veriler bu telefonda SQLite ile saklanır. Giriş gerekmez; uygulamayı açıp hemen çalışmaya başlarsın.'
+                  : `Uygulama şu adrese bağlı: ${apiConfig.baseUrl}`}
             </Text>
           </View>
         </View>
@@ -931,11 +941,11 @@ export default function SettingsScreen() {
           <View style={[styles.card, shadowCard]}>
             <Text style={styles.dangerTitle}>Kataloğu yenile</Text>
             <Text style={styles.dangerDesc}>
-              {isMockMode
-                ? 'Eklediğin ürünler silinir ve SEHER GIDA başlangıç kataloğu geri yüklenir.'
-                : 'Katalog yenileme yalnızca yerel (mock) modda çalışır. API modunda veriler sunucudan gelir.'}
+              {!isApiMode
+                ? 'SEHER GIDA başlangıç kataloğu geri yüklenir ve ortak bulutla eşitlenir.'
+                : 'Katalog yenileme harici ASP.NET Core API modunda devre dışıdır.'}
             </Text>
-            {isMockMode ? (
+            {!isApiMode ? (
               <Pressable
                 onPress={() => setConfirmOpen(true)}
                 style={({ pressed }) => [
@@ -1155,7 +1165,11 @@ export default function SettingsScreen() {
                       { label: 'Favori Ürün', value: `${favoriteIds.length} ürün` },
                       {
                         label: 'Veri Kaynağı',
-                        value: isMockMode ? 'Yerel (SQLite)' : 'ASP.NET Core API',
+                        value: isSupabaseMode
+                          ? 'Aile Ortak Bulutu (Supabase)'
+                          : isMockMode
+                            ? 'Yerel (SQLite)'
+                            : 'ASP.NET Core API',
                       },
                     ]
                   ).map((row, index) => (

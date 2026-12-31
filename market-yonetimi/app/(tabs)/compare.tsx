@@ -45,7 +45,7 @@ import { formatTL, parsePriceInput, round2, toInputString } from '../../src/util
 export default function CompareScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ productId?: string }>();
-  const { products, marketName, hydrated, updateProduct } = useStore();
+  const { products, marketName, hydrated, updateProduct, refresh } = useStore();
   const toast = useToast();
   const pulse = usePulse();
 
@@ -101,18 +101,21 @@ export default function CompareScreen() {
         if (cancelled) return;
         setComparison(data);
         setLoading(false);
-        // BİM, A101, Tarım Kredi veya Migros eksikse otomatik olarak canlı çek.
+        // Rakip fiyatı hiç yoksa veya 4'ten az zincir olup öncelikli marketler eksikse
+        // (ve en son API güncellemesi 2 saatten eskiyse) canlı çek.
+        const competitors = data.rows.filter((r) => !r.isOurs);
         const presentIds = new Set(
-          data.rows
-            .filter((r) => !r.isOurs)
-            .map((r) => r.marketId || r.marketName.toLocaleLowerCase('tr-TR')),
+          competitors.map((r) => r.marketId || r.marketName.toLocaleLowerCase('tr-TR')),
         );
+        const newestApiAt = competitors
+          .filter((r) => r.source === 'api')
+          .reduce((max, r) => Math.max(max, new Date(r.lastUpdated).getTime() || 0), 0);
+        const isStale = !newestApiAt || Date.now() - newestApiAt > 2 * 60 * 60 * 1000;
         const missingPriority =
-          data.rows.length <= 1 ||
-          !presentIds.has('bim') ||
-          !presentIds.has('a101') ||
-          !presentIds.has('tarim_kredi');
-        if (missingPriority && !autoFetchedRef.current.has(selected.id)) {
+          !presentIds.has('bim') || !presentIds.has('a101') || !presentIds.has('tarim_kredi');
+        const shouldAutoFetch =
+          competitors.length === 0 || (isStale && (competitors.length < 4 || missingPriority));
+        if (shouldAutoFetch && !autoFetchedRef.current.has(selected.id)) {
           autoFetchedRef.current.add(selected.id);
           setLiveBusy(true);
           marketPriceService
@@ -120,6 +123,7 @@ export default function CompareScreen() {
             .then((res) => {
               if (!cancelled && res.fromApi) {
                 setRefreshTick((t) => t + 1);
+                if (res.imageUrl) void refresh().catch(() => undefined);
               }
             })
             .catch(() => undefined)

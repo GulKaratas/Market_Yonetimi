@@ -31,8 +31,18 @@ export function priorityPrices(prices: MarketPrice[] | undefined | null): Market
     const index = marketId ? PRIORITY_MARKET_IDS.indexOf(marketId) : -1;
     return index >= 0 ? index : PRIORITY_MARKET_IDS.length;
   };
-  return [...prices]
-    .filter((price) => Number.isFinite(price.price) && price.price > 0)
+  const deduped = new Map<string, MarketPrice>();
+  for (const price of prices) {
+    if (!Number.isFinite(price.price) || price.price <= 0) continue;
+    const key =
+      resolveMarketId({ marketId: price.marketId, marketName: price.marketName }) ??
+      price.marketName.trim().toLocaleLowerCase('tr-TR');
+    const prev = deduped.get(key);
+    if (!prev || price.price < prev.price) {
+      deduped.set(key, price);
+    }
+  }
+  return Array.from(deduped.values())
     .sort((a, b) => {
       const diff = priorityIndex(a) - priorityIndex(b);
       return diff !== 0 ? diff : a.price - b.price;

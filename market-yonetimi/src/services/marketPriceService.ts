@@ -15,6 +15,7 @@ import {
   deleteCloudCompetitorPrice,
   fetchCloudCompetitorPrices,
   isCloudEnabled,
+  updateCloudProductImageIfEmpty,
   upsertCloudCompetitorPrices,
 } from './cloud/supabaseService';
 import {
@@ -380,9 +381,12 @@ function hasConflictingSubtype(productText: string, candidateText: string): bool
   if (pDeli && !c.includes(pDeli)) return true;
 
   // Peynir tipleri birbirine karışmamalı.
+  const isSpreadOrTriangle = p.includes('ucgen') || p.includes('krem peynir');
   const cheeseStrict = ['labne', 'mozzarella', 'cheddar', 'gouda', 'ucgen', 'kasar', 'tost', 'burger'];
   for (const ch of cheeseStrict) {
     if (p.includes(ch) && !c.includes(ch)) {
+      // Cheddarlı üçgen/krem peynirde cheddar yalnızca aromadır; blok cheddar şartı aranmaz.
+      if (ch === 'cheddar' && isSpreadOrTriangle) continue;
       // Burger peyniri cheddar ile eşleşebilir, tost peyniri kaşarla eşleşebilir.
       if (ch === 'burger' && c.includes('cheddar')) continue;
       if (ch === 'tost' && c.includes('kasar')) continue;
@@ -395,7 +399,29 @@ function hasConflictingSubtype(productText: string, candidateText: string): bool
   }
 
   // Aromalı vs sade içecekler/sütler/kefirler.
-  const flavors = ['cilek', 'muz', 'cikolata', 'kakao', 'vanilya', 'orman', 'seftali', 'mango', 'aronya', 'karadut', 'visne', 'ahududu'];
+  const flavors = [
+    'cilek',
+    'muz',
+    'cikolata',
+    'kakao',
+    'vanilya',
+    'orman',
+    'seftali',
+    'mango',
+    'aronya',
+    'karadut',
+    'visne',
+    'ahududu',
+    'kahve',
+    'kayisi',
+    'elma',
+    'biskuvi',
+    'murver',
+    'mersin',
+    'hibiskus',
+    'meyveli',
+    'aromali',
+  ];
   const pFlavored = flavors.some((f) => p.includes(f));
   const cFlavored = flavors.some((f) => c.includes(f));
   if (pFlavored !== cFlavored) return true;
@@ -1025,7 +1051,10 @@ export async function fetchLiveMarketPrices(
     const updated = await sqliteUpdateProductImageIfEmpty(product.id, candidateImage).catch(
       () => false,
     );
-    if (updated) savedImageUrl = candidateImage;
+    if (updated) {
+      savedImageUrl = candidateImage;
+      void updateCloudProductImageIfEmpty(product.id, candidateImage).catch(() => undefined);
+    }
   }
 
   return {
@@ -1335,14 +1364,30 @@ export const marketPriceService = {
               updatedAt: r.updatedAt,
             })),
           ).catch(() => undefined);
-          return cloudRows.map(competitorRecordToMarketPrice);
         }
       } catch (error) {
         console.warn('Bulut rakip fiyatları okunamadı:', error);
       }
     }
     const rows = await sqliteLoadCompetitorPricesForProduct(product.id);
-    return rows.map(competitorRecordToMarketPrice);
+    // Aynı market için mükerrer kayıt oluşursa en güncel/en düşük geçerli kaydı tekilleştir.
+    const deduped = new Map<string, CompetitorPriceRecord>();
+    for (const row of rows) {
+      const key =
+        resolveMarketId({ marketId: row.marketId, marketName: row.marketName }) ??
+        foldText(row.marketName);
+      const prev = deduped.get(key);
+      if (
+        !prev ||
+        (row.source === 'local' && prev.source !== 'local') ||
+        (row.source === prev.source && row.price < prev.price)
+      ) {
+        deduped.set(key, row);
+      }
+    }
+    return Array.from(deduped.values())
+      .map(competitorRecordToMarketPrice)
+      .sort((a, b) => a.price - b.price);
   },
 
   async addCompetitorPrice(input: {

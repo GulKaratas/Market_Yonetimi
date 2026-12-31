@@ -46,7 +46,7 @@ export default function ProductDetailScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{ id: string }>();
-  const { getProduct, history, marketName, hydrated, deleteProduct, favoriteIds, toggleFavorite } =
+  const { getProduct, history, marketName, hydrated, deleteProduct, favoriteIds, toggleFavorite, refresh } =
     useStore();
   const toast = useToast();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -92,18 +92,20 @@ export default function ProductDetailScreen() {
       .then((result) => {
         if (!alive) return;
         setComparison(result);
-        // BİM, A101 veya Tarım Kredi eksikse ürün açıldığında otomatik canlı çek.
+        // Rakip fiyatı hiç yoksa veya 4'ten az zincir olup güncel değilse otomatik canlı çek.
+        const competitors = result.rows.filter((r) => !r.isOurs);
         const presentIds = new Set(
-          result.rows
-            .filter((r) => !r.isOurs)
-            .map((r) => r.marketId || r.marketName.toLocaleLowerCase('tr-TR')),
+          competitors.map((r) => r.marketId || r.marketName.toLocaleLowerCase('tr-TR')),
         );
+        const newestApiAt = competitors
+          .filter((r) => r.source === 'api')
+          .reduce((max, r) => Math.max(max, new Date(r.lastUpdated).getTime() || 0), 0);
+        const isStale = !newestApiAt || Date.now() - newestApiAt > 2 * 60 * 60 * 1000;
         const missingPriority =
-          result.rows.length <= 1 ||
-          !presentIds.has('bim') ||
-          !presentIds.has('a101') ||
-          !presentIds.has('tarim_kredi');
-        if (missingPriority && !autoFetchedRef.current.has(product.id)) {
+          !presentIds.has('bim') || !presentIds.has('a101') || !presentIds.has('tarim_kredi');
+        const shouldAutoFetch =
+          competitors.length === 0 || (isStale && (competitors.length < 4 || missingPriority));
+        if (shouldAutoFetch && !autoFetchedRef.current.has(product.id)) {
           autoFetchedRef.current.add(product.id);
           setLiveBusy(true);
           marketPriceService
@@ -111,6 +113,7 @@ export default function ProductDetailScreen() {
             .then((res) => {
               if (alive && res.fromApi) {
                 setComparison(buildComparison(product, marketName, res.prices));
+                if (res.imageUrl) void refresh().catch(() => undefined);
               }
             })
             .catch(() => undefined)

@@ -390,6 +390,24 @@ export async function upsertCloudProduct(
   await markSynced();
 }
 
+export async function updateCloudProductImageIfEmpty(
+  productId: string,
+  imageUrl: string,
+): Promise<void> {
+  const config = await getCloudConfig();
+  const cleanUrl = imageUrl.trim();
+  if (!config || !cleanUrl) return;
+  await supabaseRequest(
+    config,
+    `products?id=eq.${encodeURIComponent(productId)}&image_url=is.null`,
+    {
+      method: 'PATCH',
+      body: { image_url: cleanUrl, updated_at: new Date().toISOString() },
+      prefer: 'return=minimal',
+    },
+  );
+}
+
 export async function bulkUpsertCloudProducts(
   products: Product[],
   historyEntries: PriceHistoryEntry[],

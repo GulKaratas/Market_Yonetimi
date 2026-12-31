@@ -57,7 +57,9 @@ export default function ProductsScreen() {
   const toast = useToast();
   const pulse = usePulse();
   const [priceTick, setPriceTick] = useState(0);
-  const pricesByProduct = useCompetitorPricesByProduct(priceTick);
+  const pricesByProduct = useCompetitorPricesByProduct(
+    hydrated ? priceTick + products.length + 1 : 0,
+  );
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 

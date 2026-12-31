@@ -111,29 +111,27 @@ export const productService = {
     }
     if (await isCloudEnabled()) {
       try {
-        const cloud = await fetchCloudState();
+        const [cloud, cloudComp] = await Promise.all([
+          fetchCloudState(),
+          fetchCloudCompetitorPrices().catch(() => null),
+        ]);
+        if (cloudComp && cloudComp.length > 0) {
+          await sqliteSyncCloudCompetitorPrices(
+            cloudComp.map((r) => ({
+              productId: r.productId,
+              barcode: r.barcode,
+              marketName: r.marketName,
+              marketId: r.marketId,
+              source: r.source,
+              price: r.price,
+              previousPrice: r.previousPrice,
+              discount: r.discount,
+              promotionText: r.promotionText,
+              updatedAt: r.updatedAt,
+            })),
+          ).catch(() => undefined);
+        }
         if (cloud) {
-          // Buluttaki rakip market fiyatlarını da yerel SQLite'a eşitle (eski bayat API kayıtlarını temizleyerek).
-          void fetchCloudCompetitorPrices()
-            .then((cloudComp) => {
-              if (cloudComp && cloudComp.length > 0) {
-                return sqliteSyncCloudCompetitorPrices(
-                  cloudComp.map((r) => ({
-                    productId: r.productId,
-                    barcode: r.barcode,
-                    marketName: r.marketName,
-                    marketId: r.marketId,
-                    source: r.source,
-                    price: r.price,
-                    previousPrice: r.previousPrice,
-                    discount: r.discount,
-                    promotionText: r.promotionText,
-                    updatedAt: r.updatedAt,
-                  })),
-                );
-              }
-            })
-            .catch(() => undefined);
           if (cloud.products.length > 0) {
             await saveStoredState(cloud).catch(() => undefined);
             return cloud;
@@ -354,14 +352,19 @@ export const productService = {
     );
   },
 
-  /** Kataloğu SEHER GIDA başlangıç listesine sıfırlar (yalnızca mock mod). */
+  /** Kataloğu SEHER GIDA başlangıç listesine sıfırlar. */
   async resetToSeed(): Promise<StoredState> {
     if (isApiMode) {
-      throw new Error('Sifirlama yalnizca yerel (mock) modda kullanilabilir.');
+      throw new Error('Sifirlama yalnizca yerel veya bulut modunda kullanilabilir.');
     }
     const seed = buildSeedState();
     await saveStoredState(seed);
     await markCatalogSeedCurrent().catch(() => undefined);
+    if (await isCloudEnabled()) {
+      await bulkUpsertCloudProducts(seed.products, seed.history).catch((err) =>
+        console.warn('Sıfırlanan katalog buluta yazılamadı:', err),
+      );
+    }
     return seed;
   },
 };

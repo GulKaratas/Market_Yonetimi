@@ -988,6 +988,20 @@ export interface UpsertCompetitorPriceInput {
   updatedAt?: string;
 }
 
+function buildCompetitorId(productId: string, marketId: string, marketName: string): string {
+  const key = (marketId.trim() || marketName.trim())
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ç/g, 'c')
+    .replace(/ğ/g, 'g')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ş/g, 's')
+    .replace(/ü/g, 'u')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return `cp-${productId}-${key || 'market'}`;
+}
+
 async function upsertCompetitorPriceRow(
   db: SQLite.SQLiteDatabase,
   input: UpsertCompetitorPriceInput,
@@ -1087,10 +1101,10 @@ async function upsertCompetitorPriceRow(
       updatedAt: now,
     };
   }
-  const id = makeId('cp');
+  const id = buildCompetitorId(input.productId, marketId, marketName);
   const prevVal = input.previousPrice !== undefined ? round2(input.previousPrice) : null;
   await db.runAsync(
-    'INSERT INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, previous_price, discount, promotion_text, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO competitor_prices (id, product_id, barcode, market_name, market_id, source, price, previous_price, discount, promotion_text, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id,
     input.productId,
     input.barcode,

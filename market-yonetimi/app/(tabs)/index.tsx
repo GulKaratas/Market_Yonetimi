@@ -37,7 +37,7 @@ import {
   StatCard,
 } from '../../src/components/primitives';
 import { usePulse, SkeletonBlock } from '../../src/components/Skeleton';
-import { isMockMode } from '../../src/config/environment';
+import { isApiMode } from '../../src/config/environment';
 import {
   buildComparison,
   competitorRecordToMarketPrice,
@@ -226,7 +226,7 @@ export default function DashboardScreen() {
       let comparisons: Array<ReturnType<typeof buildComparison> | null>;
       if (!(notifPrefs.enabled && notifPrefs.priceAlerts)) {
         comparisons = products.map(() => null);
-      } else if (isMockMode) {
+      } else if (!isApiMode) {
         const records = await sqliteLoadCompetitorPrices().catch(() => []);
         const byProduct = new Map<string, ReturnType<typeof competitorRecordToMarketPrice>[]>();
         for (const record of records) {
