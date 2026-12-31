@@ -40,11 +40,13 @@ export function priorityPrices(prices: MarketPrice[] | undefined | null): Market
 export function MarketPriceBadges({
   product,
   prices,
+  maxItems = 4,
 }: {
   product: Product;
   prices?: MarketPrice[] | null;
+  maxItems?: number;
 }) {
-  const visible = priorityPrices(prices);
+  const visible = priorityPrices(prices).slice(0, maxItems);
   if (visible.length === 0) return null;
   return (
     <View style={styles.wrap}>

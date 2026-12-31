@@ -1,15 +1,14 @@
 import { useLocalSearchParams, router } from 'expo-router';
 import {
   ArrowDownWideNarrow,
-  BarChart3,
   Check,
   FileUp,
   Heart,
   LayoutGrid,
   List,
   Plus,
-  RefreshCw,
   ScanBarcode,
+  SlidersHorizontal,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -163,12 +162,17 @@ export default function ProductsScreen() {
     );
   }
 
-  return (
-    <View style={[styles.screen, { paddingTop: insets.top + spacing.sm }]}>
+  const activeFilterCount =
+    (category !== ALL_FILTER ? 1 : 0) +
+    (brand !== ALL_FILTER ? 1 : 0) +
+    (sort !== 'newest' ? 1 : 0);
+
+  const listHeader = (
+    <View style={styles.listHeaderWrap}>
       <View style={styles.headerRow}>
         <View style={styles.flex1}>
           <Text style={styles.title}>Ürünlerim</Text>
-          <Text style={styles.subtitle}>{products.length} ürün kayıtlı</Text>
+          <Text style={styles.subtitle}>{filtered.length} ürün</Text>
         </View>
         <CircleIconButton
           icon={FileUp}
@@ -176,201 +180,177 @@ export default function ProductsScreen() {
           backgroundColor={colors.surface}
           accessibilityLabel="Fiyat listesi yükle"
         />
-        <CircleIconButton
-          icon={BarChart3}
-          onPress={() => setSortOpen(true)}
-          backgroundColor={colors.surface}
-          accessibilityLabel="Sıralama seçenekleri"
-        />
       </View>
 
-      <View style={styles.content}>
-        <SearchBar
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Ürün adı, marka veya barkod ara…"
-          autoFocus={params.focus === '1'}
-          textInputRef={searchRef}
-          trailing={
-            <SearchTrailingButton
-              icon={ScanBarcode}
-              onPress={() => router.navigate('/(tabs)/scan')}
-              accessibilityLabel="Barkod okut"
-            />
-          }
-        />
+      <SearchBar
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Ürün adı, marka veya barkod ara…"
+        autoFocus={params.focus === '1'}
+        textInputRef={searchRef}
+        trailing={
+          <SearchTrailingButton
+            icon={ScanBarcode}
+            onPress={() => router.navigate('/(tabs)/scan')}
+            accessibilityLabel="Barkod okut"
+          />
+        }
+      />
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.horizontalChips}
-          style={styles.horizontalChipsScroll}
+      <View style={styles.filterToolbar}>
+        <Pressable
+          onPress={() => setFilterOpen(true)}
+          style={[
+            styles.toolbarPill,
+            activeFilterCount > 0 && styles.toolbarPillActive,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Filtrele ve sırala"
         >
-          {categories.map((cat) => (
-            <Chip
-              key={cat}
-              label={cat}
-              selected={category === cat}
-              onPress={() => setCategory(cat)}
-            />
-          ))}
-        </ScrollView>
+          <SlidersHorizontal
+            size={14}
+            color={activeFilterCount > 0 ? colors.primaryDark : colors.inkSoft}
+            strokeWidth={2.2}
+          />
+          <Text
+            style={[
+              styles.toolbarPillText,
+              activeFilterCount > 0 && styles.toolbarPillTextActive,
+            ]}
+          >
+            {activeFilterCount > 0 ? `Filtrele (${activeFilterCount})` : 'Filtrele'}
+          </Text>
+        </Pressable>
 
-        <View style={styles.filterToolbar}>
-          {brands.length > 1 ? (
-            <Pressable
-              onPress={() => setFilterOpen(true)}
-              style={[
-                styles.toolbarPill,
-                brand !== ALL_FILTER && styles.toolbarPillActive,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Marka filtresi"
-            >
-              <Text
-                style={[
-                  styles.toolbarPillText,
-                  brand !== ALL_FILTER && styles.toolbarPillTextActive,
-                ]}
-                numberOfLines={1}
-              >
-                {brand !== ALL_FILTER ? `Marka: ${brand}` : 'Marka Seç'}
-              </Text>
-            </Pressable>
-          ) : null}
+        <Pressable
+          onPress={() => setFavoritesOnly((v) => !v)}
+          style={({ pressed }) => [
+            styles.toolbarPill,
+            favoritesOnly && styles.favoritesChipActive,
+            { opacity: pressed ? 0.85 : 1 },
+          ]}
+          accessibilityRole="button"
+          accessibilityState={{ selected: favoritesOnly }}
+          accessibilityLabel={`Favoriler, ${favoriteIds.length} ürün`}
+        >
+          <Heart
+            size={14}
+            color={favoritesOnly ? colors.white : colors.danger}
+            fill={favoritesOnly ? colors.white : 'none'}
+            strokeWidth={2.2}
+          />
+          <Text
+            style={[
+              styles.toolbarPillText,
+              favoritesOnly && styles.favoritesChipTextActive,
+            ]}
+          >
+            Favoriler
+          </Text>
+        </Pressable>
 
+        {filtersActive ? (
+          <Pressable onPress={clearFilters} hitSlop={6} accessibilityRole="button">
+            <Text style={styles.clearText}>Temizle</Text>
+          </Pressable>
+        ) : null}
+
+        <View style={styles.flex1} />
+
+        <View style={styles.viewToggle}>
           <Pressable
-            onPress={() => setFavoritesOnly((v) => !v)}
-            style={({ pressed }) => [
-              styles.toolbarPill,
-              favoritesOnly && styles.favoritesChipActive,
-              { opacity: pressed ? 0.85 : 1 },
+            onPress={() => setViewMode('list')}
+            style={[
+              styles.toggleButton,
+              viewMode === 'list' && styles.toggleButtonActive,
             ]}
             accessibilityRole="button"
-            accessibilityState={{ selected: favoritesOnly }}
-            accessibilityLabel={`Favoriler, ${favoriteIds.length} ürün`}
+            accessibilityLabel="Liste görünümü"
           >
-            <Heart
-              size={14}
-              color={favoritesOnly ? colors.white : colors.danger}
-              fill={favoritesOnly ? colors.white : 'none'}
+            <List
+              size={17}
+              color={viewMode === 'list' ? colors.primaryDark : colors.mutedDark}
               strokeWidth={2.2}
             />
-            <Text
-              style={[
-                styles.toolbarPillText,
-                favoritesOnly && styles.favoritesChipTextActive,
-              ]}
-            >
-              Favoriler ({favoriteIds.length})
-            </Text>
           </Pressable>
-
-          {filtersActive ? (
-            <Pressable onPress={clearFilters} hitSlop={6} accessibilityRole="button">
-              <Text style={styles.clearText}>Temizle</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.viewRow}>
-          <View style={styles.flex1}>
-            <Text style={styles.resultText}>
-              {filtered.length} ürün listeleniyor
-            </Text>
-          </View>
-          <View style={styles.viewToggle}>
-            <Pressable
-              onPress={() => setViewMode('grid')}
-              style={[
-                styles.toggleButton,
-                viewMode === 'grid' && styles.toggleButtonActive,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Izgara görünümü"
-            >
-              <LayoutGrid
-                size={17}
-                color={viewMode === 'grid' ? colors.primaryDark : colors.mutedDark}
-                strokeWidth={2.2}
-              />
-            </Pressable>
-            <Pressable
-              onPress={() => setViewMode('list')}
-              style={[
-                styles.toggleButton,
-                viewMode === 'list' && styles.toggleButtonActive,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Liste görünümü"
-            >
-              <List
-                size={17}
-                color={viewMode === 'list' ? colors.primaryDark : colors.mutedDark}
-                strokeWidth={2.2}
-              />
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={() => setViewMode('grid')}
+            style={[
+              styles.toggleButton,
+              viewMode === 'grid' && styles.toggleButtonActive,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Izgara görünümü"
+          >
+            <LayoutGrid
+              size={17}
+              color={viewMode === 'grid' ? colors.primaryDark : colors.mutedDark}
+              strokeWidth={2.2}
+            />
+          </Pressable>
         </View>
       </View>
+    </View>
+  );
 
-      {filtered.length === 0 ? (
-        <View style={styles.emptyWrap}>
-          {products.length === 0 ? (
-            <EmptyState
-              title="Henüz ürün yok"
-              description="İlk ürününü ekleyerek envanterini oluştur. Barkod okutarak da hızlıca kayıt açabilirsin."
-              actionLabel="İlk Ürünü Ekle"
-              onAction={() => router.push('/product/new')}
-            />
-          ) : favoritesOnly && favoriteIds.length === 0 ? (
-            <EmptyState
-              title="Henüz favori ürün yok"
-              description="Bir ürünün detayında kalp simgesine dokunarak favorilere ekleyebilirsin."
-              actionLabel="Tüm Ürünleri Göster"
-              onAction={() => setFavoritesOnly(false)}
-            />
-          ) : (
-            <EmptyState
-              title="Ürün bulunamadı"
-              description="Arama yazını ya da filtrelerini değiştirerek tekrar dene."
-              actionLabel="Filtreleri Temizle"
-              onAction={clearFilters}
-              secondaryActionLabel="Yeni Ürün Ekle"
-              onSecondaryAction={() => router.push('/product/new')}
-            />
-          )}
-        </View>
-      ) : (
-        <FlatList
-          key={viewMode}
-          data={filtered}
-          keyExtractor={(item) => item.id}
-          numColumns={viewMode === 'grid' ? 2 : 1}
-          columnWrapperStyle={viewMode === 'grid' ? styles.gridColumns : undefined}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          renderItem={({ item }) =>
-            viewMode === 'grid' ? (
-              <View style={styles.gridItem}>
-                <ProductGridCard
-                  product={item}
-                  onPress={() => openProduct(item)}
-                  competitorPrices={pricesByProduct.get(item.id)}
-                />
-              </View>
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top + spacing.sm }]}>
+      <FlatList
+        key={viewMode}
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        numColumns={viewMode === 'grid' ? 2 : 1}
+        columnWrapperStyle={viewMode === 'grid' ? styles.gridColumns : undefined}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={
+          <View style={styles.emptyWrap}>
+            {products.length === 0 ? (
+              <EmptyState
+                title="Henüz ürün yok"
+                description="İlk ürününü ekleyerek envanterini oluştur."
+                actionLabel="İlk Ürünü Ekle"
+                onAction={() => router.push('/product/new')}
+              />
+            ) : favoritesOnly && favoriteIds.length === 0 ? (
+              <EmptyState
+                title="Henüz favori ürün yok"
+                description="Bir ürünün detayında kalp simgesine dokunarak favorilere ekleyebilirsin."
+                actionLabel="Tüm Ürünleri Göster"
+                onAction={() => setFavoritesOnly(false)}
+              />
             ) : (
-              <View style={styles.listItem}>
-                <ProductListCard
-                  product={item}
-                  onPress={() => openProduct(item)}
-                  competitorPrices={pricesByProduct.get(item.id)}
-                />
-              </View>
-            )
-          }
-        />
-      )}
+              <EmptyState
+                title="Ürün bulunamadı"
+                description="Aramayı veya filtreleri değiştirip tekrar dene."
+                actionLabel="Filtreleri Temizle"
+                onAction={clearFilters}
+              />
+            )}
+          </View>
+        }
+        renderItem={({ item }) =>
+          viewMode === 'grid' ? (
+            <View style={styles.gridItem}>
+              <ProductGridCard
+                product={item}
+                onPress={() => openProduct(item)}
+                competitorPrices={pricesByProduct.get(item.id)}
+              />
+            </View>
+          ) : (
+            <View style={styles.listItem}>
+              <ProductListCard
+                product={item}
+                onPress={() => openProduct(item)}
+                competitorPrices={pricesByProduct.get(item.id)}
+              />
+            </View>
+          )
+        }
+      />
 
       <Pressable
         onPress={() => router.push('/product/new')}
@@ -391,86 +371,76 @@ export default function ProductsScreen() {
           <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Marka Seç</Text>
+              <Text style={styles.sheetTitle}>Filtrele ve Sırala</Text>
               <Pressable onPress={() => setFilterOpen(false)} hitSlop={10}>
                 <X size={20} color={colors.mutedDark} />
               </Pressable>
             </View>
-            <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
-              {[ALL_FILTER, ...brands].map((item) => {
-                const selected = brand === item;
+            <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalSectionTitle}>Kategori</Text>
+              <View style={styles.modalChipsWrap}>
+                {categories.map((cat) => (
+                  <Chip
+                    key={cat}
+                    label={cat}
+                    selected={category === cat}
+                    onPress={() => setCategory(cat)}
+                  />
+                ))}
+              </View>
+
+              {brands.length > 1 ? (
+                <>
+                  <Text style={styles.modalSectionTitle}>Marka</Text>
+                  <View style={styles.modalChipsWrap}>
+                    {[ALL_FILTER, ...brands].map((item) => (
+                      <Chip
+                        key={item}
+                        label={item === ALL_FILTER ? 'Tümü' : item}
+                        selected={brand === item}
+                        onPress={() => setBrand(item)}
+                      />
+                    ))}
+                  </View>
+                </>
+              ) : null}
+
+              <Text style={styles.modalSectionTitle}>Sıralama</Text>
+              {SORT_OPTIONS.map((option) => {
+                const selected = sort === option.value;
                 return (
                   <Pressable
-                    key={item}
-                    onPress={() => {
-                      setBrand(item);
-                      setFilterOpen(false);
-                    }}
+                    key={option.value}
+                    onPress={() => setSort(option.value)}
                     style={[styles.sortRow, selected && styles.sortRowSelected]}
                   >
+                    <ArrowDownWideNarrow
+                      size={17}
+                      color={selected ? colors.primary : colors.mutedDark}
+                      strokeWidth={2.1}
+                    />
                     <Text
                       style={[
                         styles.sortLabel,
                         { color: selected ? colors.primaryDark : colors.ink },
                       ]}
                     >
-                      {item === ALL_FILTER ? 'Tüm Markalar' : item}
+                      {option.label}
                     </Text>
-                    {selected ? <Check size={18} color={colors.primary} strokeWidth={2.5} /> : null}
+                    {selected ? <Check size={18} color={colors.primary} strokeWidth={2.6} /> : null}
                   </Pressable>
                 );
               })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
 
-      <Modal visible={sortOpen} transparent animationType="fade" onRequestClose={() => setSortOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setSortOpen(false)}>
-          <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
-            <View style={styles.sheetHandle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Sırala</Text>
-              <Pressable onPress={() => setSortOpen(false)} hitSlop={8} accessibilityLabel="Kapat">
-                <X size={20} color={colors.mutedDark} strokeWidth={2.2} />
+              <Pressable
+                onPress={() => setFilterOpen(false)}
+                style={styles.modalApplyBtn}
+              >
+                <Text style={styles.modalApplyText}>
+                  Uygula ({filtered.length} ürün)
+                </Text>
               </Pressable>
-            </View>
-            {SORT_OPTIONS.map((option) => {
-              const selected = sort === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => {
-                    setSort(option.value);
-                    setSortOpen(false);
-                  }}
-                  style={({ pressed }) => [
-                    styles.sortRow,
-                    selected && styles.sortRowSelected,
-                    { opacity: pressed ? 0.85 : 1 },
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                >
-                  <ArrowDownWideNarrow
-                    size={18}
-                    color={selected ? colors.primary : colors.mutedDark}
-                    strokeWidth={2.1}
-                  />
-                  <Text
-                    style={[
-                      styles.sortLabel,
-                      { color: selected ? colors.primaryDark : colors.ink },
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
-                  {selected ? (
-                    <Check size={18} color={colors.primary} strokeWidth={2.6} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -540,6 +510,31 @@ const styles = StyleSheet.create({
   },
   toolbarPillText: { fontSize: 12.5, fontWeight: '700', color: colors.inkSoft },
   toolbarPillTextActive: { color: colors.primaryDark },
+  listHeaderWrap: { paddingBottom: spacing.md },
+  modalSectionTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.mutedDark,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  modalChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  modalApplyBtn: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  modalApplyText: { fontSize: 15, fontWeight: '800', color: colors.white },
   brandChipsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',

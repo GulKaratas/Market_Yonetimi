@@ -89,7 +89,7 @@ export function ProductGridCard({
           </Text>
         </View>
       </View>
-      <MarketPriceBadges product={product} prices={competitorPrices} />
+      <MarketPriceBadges product={product} prices={competitorPrices} maxItems={2} />
     </Pressable>
   );
 }
@@ -119,35 +119,30 @@ export function ProductListCard({
         uri={product.imageUrl}
         name={product.name}
         category={product.category}
-        width={56}
-        height={64}
+        width={62}
+        height={62}
         borderRadius={radius.md}
         iconSize={22}
       />
       <View style={styles.listMiddle}>
-        <Text style={styles.listName} numberOfLines={1}>
+        <Text style={styles.listName} numberOfLines={2}>
           {product.name}
         </Text>
-        <Text style={styles.listMeta} numberOfLines={1}>
-          {product.brand || product.category}
-          {product.unit ? ` • ${product.unit}` : ''}
-        </Text>
-        <Text style={styles.listBarcode} numberOfLines={1}>
-          {product.barcode}
-        </Text>
-        <View style={styles.stockRow}>
-          <Boxes size={12} color={lowStock ? colors.danger : colors.primary} strokeWidth={2.2} />
+        <View style={styles.metaLine}>
+          <Text style={styles.listMeta} numberOfLines={1}>
+            {product.brand || product.category}
+          </Text>
           <Text style={[styles.stockText, lowStock && styles.stockTextLow]}>
-            Stok: {formatAmount(product.stockQuantity)} {product.unit}
+            • Stok: {formatAmount(product.stockQuantity)}
           </Text>
         </View>
-        <MarketPriceBadges product={product} prices={competitorPrices} />
+        <MarketPriceBadges product={product} prices={competitorPrices} maxItems={3} />
       </View>
       <View style={styles.listRight}>
         <Text style={styles.listPrice}>{formatTL(product.salePrice)}</Text>
         <MarginBadge product={product} />
       </View>
-      <ChevronRight size={18} color={colors.muted} strokeWidth={2.2} />
+      <ChevronRight size={17} color={colors.muted} strokeWidth={2.2} />
     </Pressable>
   );
 }
@@ -183,11 +178,7 @@ export function ProductMiniCard({
       <Text style={styles.miniName} numberOfLines={2}>
         {product.name}
       </Text>
-      <Text style={styles.miniUnit} numberOfLines={1}>
-        {product.unit || product.category}
-      </Text>
       <Text style={styles.miniPrice}>{formatTL(product.salePrice)}</Text>
-      <MarketPriceBadges product={product} prices={competitorPrices} />
     </Pressable>
   );
 }
@@ -247,7 +238,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: spacing.md,
   },
-  listMiddle: { flex: 1 },
+  listMiddle: { flex: 1, gap: 4 },
+  metaLine: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   listName: { fontSize: 15, fontWeight: '700', color: colors.ink },
   listMeta: { fontSize: 12.5, color: colors.mutedDark, marginTop: 2 },
   listBarcode: { fontSize: 11.5, color: colors.muted, marginTop: 2, letterSpacing: 0.4 },

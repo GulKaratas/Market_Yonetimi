@@ -373,14 +373,7 @@ export default function CompareScreen() {
           </View>
         ) : null}
 
-        <View style={styles.demoBanner}>
-          <Info size={16} color={colors.primaryDark} strokeWidth={2.2} />
-          <Text style={styles.demoBannerText}>
-            BİM, A101, Tarım Kredi ve Migros fiyatları marketfiyati.org.tr'den
-            canlı çekilebilir; istersen elle fiyat ekleyip düzenleyebilirsin.
-            Çekilen fiyatlar bu cihazda saklanır.
-          </Text>
-        </View>
+        <View style={{ height: spacing.md }} />
 
         {!hydrated || products.length === 0 ? (
           products.length === 0 && hydrated ? (
