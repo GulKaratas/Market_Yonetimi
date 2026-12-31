@@ -66,6 +66,23 @@ function extensionOf(fileName: string): string {
   return dot < 0 ? '' : fileName.slice(dot + 1).toLowerCase();
 }
 
+interface ImportDraft {
+  fileName: string | null;
+  kind: PriceListKind | null;
+  warnings: string[];
+  skippedLines: number;
+  parsedRows: ImportedPriceRow[];
+}
+
+// Önizleme durumunu ekran yeniden çizilse bile korur (otomatik kapanmayı önler).
+let savedDraft: ImportDraft = {
+  fileName: null,
+  kind: null,
+  warnings: [],
+  skippedLines: 0,
+  parsedRows: [],
+};
+
 export default function ImportPricesScreen() {
   const insets = useSafeAreaInsets();
   const { products, applyPriceImport } = useStore();
@@ -73,11 +90,11 @@ export default function ImportPricesScreen() {
 
   const [busy, setBusy] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [kind, setKind] = useState<PriceListKind | null>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  const [skippedLines, setSkippedLines] = useState(0);
-  const [parsedRows, setParsedRows] = useState<ImportedPriceRow[]>([]);
+  const [fileName, setFileName] = useState<string | null>(savedDraft.fileName);
+  const [kind, setKind] = useState<PriceListKind | null>(savedDraft.kind);
+  const [warnings, setWarnings] = useState<string[]>(savedDraft.warnings);
+  const [skippedLines, setSkippedLines] = useState(savedDraft.skippedLines);
+  const [parsedRows, setParsedRows] = useState<ImportedPriceRow[]>(savedDraft.parsedRows);
   const [marginMode, setMarginMode] = useState<SalePriceMarginMode>(DEFAULT_MARGIN_OPTIONS.mode);
   const [marginPercentInput, setMarginPercentInput] = useState(
     String(DEFAULT_MARGIN_OPTIONS.marginPercent),
@@ -85,7 +102,7 @@ export default function ImportPricesScreen() {
   const [roundToHalfLira, setRoundToHalfLira] = useState(
     Boolean(DEFAULT_MARGIN_OPTIONS.roundToHalfLira),
   );
-  const [createUnmatched, setCreateUnmatched] = useState(false);
+  const [createUnmatched, setCreateUnmatched] = useState(true);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const marginPercent = useMemo(() => {
@@ -151,11 +168,18 @@ export default function ImportPricesScreen() {
       }
 
       const parsed = parsePriceListFile(bytes, asset.name);
+      savedDraft = {
+        fileName: asset.name,
+        kind: parsed.kind,
+        warnings: parsed.warnings,
+        skippedLines: parsed.skippedLines,
+        parsedRows: parsed.rows,
+      };
       setFileName(asset.name);
       setKind(parsed.kind);
       setWarnings(parsed.warnings);
       setSkippedLines(parsed.skippedLines);
-      setCreateUnmatched(false);
+      setCreateUnmatched(true);
       setParsedRows(parsed.rows);
       if (parsed.rows.length === 0) {
         toast('Dosyada okunabilir fiyat satırı bulunamadı', 'warning');
@@ -176,6 +200,13 @@ export default function ImportPricesScreen() {
         createUnmatched,
         sourceName: fileName ?? undefined,
       });
+      savedDraft = {
+        fileName: null,
+        kind: null,
+        warnings: [],
+        skippedLines: 0,
+        parsedRows: [],
+      };
       setConfirmOpen(false);
       setParsedRows([]);
       setFileName(null);
@@ -196,6 +227,13 @@ export default function ImportPricesScreen() {
   };
 
   const clearPreview = () => {
+    savedDraft = {
+      fileName: null,
+      kind: null,
+      warnings: [],
+      skippedLines: 0,
+      parsedRows: [],
+    };
     setParsedRows([]);
     setFileName(null);
     setKind(null);
@@ -277,9 +315,9 @@ export default function ImportPricesScreen() {
                 subtitle={`${entries.length} satır okundu${skippedLines > 0 ? ` • ${skippedLines} satır atlandı` : ''}`}
               />
               <View style={styles.summaryRow}>
-                <SummaryBox label="Eşleşen" value={String(matchedCount)} />
-                <SummaryBox label="Değişecek" value={String(changedProductIds.size)} />
-                <SummaryBox label="Eşleşmeyen" value={String(unmatchedCount)} />
+                <SummaryBox label="Fiyatı Güncellenecek" value={String(changedProductIds.size)} />
+                <SummaryBox label="Yeni Eklenecek" value={String(createUnmatched ? creatableCount : 0)} />
+                <SummaryBox label="Toplam Satır" value={String(entries.length)} />
               </View>
 
               <View style={[styles.card, shadowCard, styles.marginCard]}>
@@ -369,9 +407,9 @@ export default function ImportPricesScreen() {
                   {createUnmatched ? <Check size={13} color={colors.white} strokeWidth={3} /> : null}
                 </View>
                 <View style={styles.flex1}>
-                  <Text style={styles.toggleLabel}>Eşleşmeyenleri yeni ürün olarak ekle</Text>
+                  <Text style={styles.toggleLabel}>Listede olup bizde olmayan ürünleri de ekle</Text>
                   <Text style={styles.toggleDesc}>
-                    {creatableCount} satır eklenebilir (kategori bilgisi listeden gelir, birim: Adet)
+                    {creatableCount} yeni ürün otomatik olarak kataloğa eklenecek
                   </Text>
                 </View>
               </Pressable>

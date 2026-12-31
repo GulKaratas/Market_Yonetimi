@@ -153,7 +153,9 @@ function normalizeResponse(row: MarketPriceResponse): MarketPrice {
 /* ------------------------------------------------------------------ */
 
 export const LIVE_PRICE_API_URL = 'https://api.marketfiyati.org.tr/api/v2/search';
+export const LIVE_IDENTITY_API_URL = 'https://api.marketfiyati.org.tr/api/v2/searchByIdentity';
 const LIVE_FETCH_TIMEOUT_MS = 15_000;
+const LIVE_RETRY_DELAY_MS = 600;
 /** Aday eşleşmesi için gereken en düşük benzerlik puanı. */
 const LIVE_MATCH_MIN_SCORE = 0.42;
 const LIVE_REQUEST_HEADERS = {
@@ -354,49 +356,78 @@ async function resolveLiveLocation(
   return sanitizeLiveLocation(prefs.livePrices);
 }
 
-async function queryMarketFiyatiApi(
-  keywords: string,
-  location: LivePriceLocation,
-  size: number,
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function postMarketFiyati(
+  url: string,
+  body: Record<string, unknown>,
+  attempt = 0,
 ): Promise<LiveSearchCandidate[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LIVE_FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(LIVE_PRICE_API_URL, {
+    const response = await fetch(url, {
       method: 'POST',
       headers: LIVE_REQUEST_HEADERS,
-      body: JSON.stringify({
-        keywords,
-        pages: 0,
-        size,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        distance: location.distance,
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`Canlı fiyat API ${response.status} döndü.`);
     const payload = (await response.json()) as { content?: unknown } | null;
     return Array.isArray(payload?.content) ? (payload.content as LiveSearchCandidate[]) : [];
+  } catch (error) {
+    if (attempt < 1) {
+      await sleep(LIVE_RETRY_DELAY_MS);
+      return postMarketFiyati(url, body, attempt + 1);
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }
 }
 
+async function queryMarketFiyatiByBarcode(
+  barcode: string,
+  location: LivePriceLocation,
+): Promise<LiveSearchCandidate[]> {
+  return postMarketFiyati(LIVE_IDENTITY_API_URL, {
+    identity: barcode,
+    identityType: 'barcode',
+    latitude: location.latitude,
+    longitude: location.longitude,
+    distance: location.distance,
+  });
+}
+
+async function queryMarketFiyatiApi(
+  keywords: string,
+  location: LivePriceLocation,
+  size: number,
+): Promise<LiveSearchCandidate[]> {
+  return postMarketFiyati(LIVE_PRICE_API_URL, {
+    keywords,
+    pages: 0,
+    size,
+    latitude: location.latitude,
+    longitude: location.longitude,
+    distance: location.distance,
+  });
+}
+
 /**
  * Tek ürün için marketfiyati.org.tr'den canlı fiyat çeker.
- * Eşleşen adayın BİM/A101/Tarım Kredi/Migros/ŞOK/CarrefourSA/Hakmar
- * fiyatları SQLite önbelleğine source:'api' ile yazılır.
- * Tam adla eşleşme yoksa daha geniş sorgularla (marka + ürün) tekrar dener.
+ * Önce barkodla birebir (/api/v2/searchByIdentity) sorgular;
+ * barkod yoksa veya sonuç dönmezse temizlenmiş ürün adıyla (/api/v2/search) arar.
  */
 export async function fetchLiveMarketPrices(
   product: Product,
   options?: { location?: LivePriceLocation },
 ): Promise<LivePriceFetchResult> {
+  const cleanBarcode = product.barcode.replace(/\D/g, '');
   const queries = buildSearchQueries(product);
-  const keywords = queries[0] ?? '';
+  const keywords = queries[0] ?? cleanBarcode;
   const cached = () => loadCachedPrices(product.id);
-  if (queries.length === 0) {
+  if (!cleanBarcode && queries.length === 0) {
     return { productId: product.id, prices: await cached(), fromApi: false, keywords, error: 'no-match' };
   }
 
@@ -412,19 +443,36 @@ export async function fetchLiveMarketPrices(
   let usedKeywords = keywords;
 
   try {
-    for (let i = 0; i < queries.length; i += 1) {
-      const q = queries[i];
-      const size = i === 0 ? 12 : 25;
-      const candidates = await queryMarketFiyatiApi(q, location, size);
-      for (const candidate of candidates) {
-        const score = scoreLiveCandidate(product, keywords, candidate);
-        if (score >= bestScore) {
-          bestScore = score;
-          best = candidate;
-          usedKeywords = q;
-        }
+    // 1. Öncelik: Barkod ile %100 birebir eşleşme (/api/v2/searchByIdentity)
+    if (cleanBarcode.length >= 8) {
+      const byBarcode = await queryMarketFiyatiByBarcode(cleanBarcode, location).catch(
+        () => [] as LiveSearchCandidate[],
+      );
+      const withDepots = byBarcode.find(
+        (c) => Array.isArray(c.productDepotInfoList) && c.productDepotInfoList.length > 0,
+      );
+      if (withDepots) {
+        best = withDepots;
+        usedKeywords = cleanBarcode;
       }
-      if (best) break;
+    }
+
+    // 2. Yedek: Barkodla bulunamazsa ürün adı + gramaj araması (/api/v2/search)
+    if (!best) {
+      for (let i = 0; i < queries.length; i += 1) {
+        const q = queries[i];
+        const size = i === 0 ? 12 : 25;
+        const candidates = await queryMarketFiyatiApi(q, location, size);
+        for (const candidate of candidates) {
+          const score = scoreLiveCandidate(product, keywords, candidate);
+          if (score >= bestScore) {
+            bestScore = score;
+            best = candidate;
+            usedKeywords = q;
+          }
+        }
+        if (best) break;
+      }
     }
   } catch (error) {
     console.warn('Canlı market fiyatları çekilemedi:', error);
@@ -562,7 +610,7 @@ export async function fetchLiveMarketPricesForProducts(
   const location = await resolveLiveLocation(options?.location).catch(() =>
     sanitizeLiveLocation(undefined),
   );
-  const concurrency = Math.min(4, Math.max(1, Math.round(options?.concurrency ?? 3)));
+  const concurrency = Math.min(2, Math.max(1, Math.round(options?.concurrency ?? 1)));
   let nextIndex = 0;
   let done = 0;
 
@@ -571,6 +619,7 @@ export async function fetchLiveMarketPricesForProducts(
       const index = nextIndex;
       nextIndex += 1;
       if (index >= total) return;
+      if (index > 0) await sleep(220);
       const product = products[index];
       const result = await fetchLiveMarketPrices(product, { location }).catch(
         async (): Promise<LivePriceFetchResult> => ({
@@ -597,7 +646,7 @@ export async function fetchLiveMarketPricesForProducts(
 
 const META_LAST_AUTO_LIVE_SYNC = 'last_auto_live_sync_at';
 const AUTO_SYNC_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 saatte bir otomatik tazeleme
-const AUTO_SYNC_BATCH_SIZE = 35;
+const AUTO_SYNC_BATCH_SIZE = 60;
 
 let activeAutoSync: Promise<BulkLivePricesSummary | null> | null = null;
 
@@ -636,7 +685,7 @@ export function maybeAutoRefreshCompetitorPrices(
       ].slice(0, AUTO_SYNC_BATCH_SIZE);
 
       const summary = await fetchLiveMarketPricesForProducts(prioritized, {
-        concurrency: 3,
+        concurrency: 1,
       });
       await sqliteSetMeta(META_LAST_AUTO_LIVE_SYNC, new Date().toISOString()).catch(
         () => undefined,
