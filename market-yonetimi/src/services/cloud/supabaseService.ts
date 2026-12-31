@@ -125,9 +125,11 @@ async function supabaseRequest<T>(
   try {
     const headers: Record<string, string> = {
       apikey: config.anonKey,
-      Authorization: `Bearer ${config.anonKey}`,
       Accept: 'application/json',
     };
+    if (config.anonKey.startsWith('eyJ')) {
+      headers.Authorization = `Bearer ${config.anonKey}`;
+    }
     if (init.body !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
@@ -188,6 +190,9 @@ interface CloudCompetitorRow {
   market_id: string;
   source: string;
   price: number;
+  previous_price?: number | null;
+  discount?: boolean | null;
+  promotion_text?: string | null;
   currency: string;
   updated_at: string;
 }
@@ -265,6 +270,9 @@ function toCloudCompetitor(c: CompetitorPriceRecord): CloudCompetitorRow {
     market_id: c.marketId,
     source: c.source,
     price: c.price,
+    previous_price: c.previousPrice ?? null,
+    discount: Boolean(c.discount),
+    promotion_text: c.promotionText ?? null,
     currency: 'TRY',
     updated_at: c.updatedAt,
   };
@@ -279,6 +287,12 @@ function fromCloudCompetitor(row: CloudCompetitorRow): CompetitorPriceRecord {
     marketId: row.market_id ?? '',
     source: row.source === 'api' ? 'api' : 'local',
     price: Number(row.price) || 0,
+    previousPrice:
+      row.previous_price !== null && row.previous_price !== undefined
+        ? Number(row.previous_price)
+        : undefined,
+    discount: Boolean(row.discount),
+    promotionText: row.promotion_text?.trim() ? row.promotion_text.trim() : undefined,
     updatedAt: row.updated_at || new Date().toISOString(),
   };
 }

@@ -38,6 +38,9 @@ create table if not exists public.competitor_prices (
   market_id text not null default '',
   source text not null default 'manual',
   price double precision not null default 0,
+  previous_price double precision,
+  discount boolean not null default false,
+  promotion_text text,
   currency text not null default 'TRY',
   updated_at text not null default ''
 );
@@ -102,3 +105,13 @@ create policy "family_all_sales" on public.sales for all to anon, authenticated 
 
 drop policy if exists "family_all_sale_items" on public.sale_items;
 create policy "family_all_sale_items" on public.sale_items for all to anon, authenticated using (true) with check (true);
+
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table
+  public.products,
+  public.price_history,
+  public.competitor_prices,
+  public.store_settings,
+  public.sales,
+  public.sale_items
+to anon, authenticated;
