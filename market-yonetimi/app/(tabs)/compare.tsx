@@ -101,8 +101,18 @@ export default function CompareScreen() {
         if (cancelled) return;
         setComparison(data);
         setLoading(false);
-        // Rakip fiyatı henüz yoksa otomatik olarak marketfiyati.org.tr'den canlı çek.
-        if (data.rows.length <= 1 && !autoFetchedRef.current.has(selected.id)) {
+        // BİM, A101, Tarım Kredi veya Migros eksikse otomatik olarak canlı çek.
+        const presentIds = new Set(
+          data.rows
+            .filter((r) => !r.isOurs)
+            .map((r) => r.marketId || r.marketName.toLocaleLowerCase('tr-TR')),
+        );
+        const missingPriority =
+          data.rows.length <= 1 ||
+          !presentIds.has('bim') ||
+          !presentIds.has('a101') ||
+          !presentIds.has('tarim_kredi');
+        if (missingPriority && !autoFetchedRef.current.has(selected.id)) {
           autoFetchedRef.current.add(selected.id);
           setLiveBusy(true);
           marketPriceService

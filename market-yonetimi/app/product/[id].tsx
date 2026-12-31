@@ -92,8 +92,18 @@ export default function ProductDetailScreen() {
       .then((result) => {
         if (!alive) return;
         setComparison(result);
-        // Rakip fiyatı henüz yoksa ürün açıldığında otomatik canlı çek.
-        if (result.rows.length <= 1 && !autoFetchedRef.current.has(product.id)) {
+        // BİM, A101 veya Tarım Kredi eksikse ürün açıldığında otomatik canlı çek.
+        const presentIds = new Set(
+          result.rows
+            .filter((r) => !r.isOurs)
+            .map((r) => r.marketId || r.marketName.toLocaleLowerCase('tr-TR')),
+        );
+        const missingPriority =
+          result.rows.length <= 1 ||
+          !presentIds.has('bim') ||
+          !presentIds.has('a101') ||
+          !presentIds.has('tarim_kredi');
+        if (missingPriority && !autoFetchedRef.current.has(product.id)) {
           autoFetchedRef.current.add(product.id);
           setLiveBusy(true);
           marketPriceService

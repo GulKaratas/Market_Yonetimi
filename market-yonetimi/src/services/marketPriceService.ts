@@ -734,7 +734,7 @@ export async function fetchLiveMarketPricesForProducts(
   };
 }
 
-const META_LAST_AUTO_LIVE_SYNC = 'last_auto_live_sync_at';
+const META_LAST_AUTO_LIVE_SYNC = 'last_auto_live_sync_v2_at';
 const AUTO_SYNC_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 saatte bir otomatik tazeleme
 const AUTO_SYNC_BATCH_SIZE = 60;
 
